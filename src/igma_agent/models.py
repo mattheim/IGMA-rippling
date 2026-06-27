@@ -29,7 +29,7 @@ class TurnRecord:
 @dataclass
 class SessionState:
     session_id: str
-    competitor: str
+    competitor: str | None
     model: str
     created_at: str
     updated_at: str
@@ -66,7 +66,7 @@ class SessionState:
     def from_dict(cls, payload: dict[str, Any]) -> "SessionState":
         return cls(
             session_id=payload["session_id"],
-            competitor=payload["competitor"],
+            competitor=payload.get("competitor"),
             model=payload["model"],
             created_at=payload["created_at"],
             updated_at=payload["updated_at"],
