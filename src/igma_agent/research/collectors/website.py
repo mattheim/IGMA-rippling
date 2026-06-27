@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlparse
 
 from igma_agent.models import utc_now
 from igma_agent.research.base import SourceCollector
-from igma_agent.research.models import CollectedDocument, ResearchTarget, SourceResult
+from igma_agent.research.models import CollectedDocument, ResearchRequest, ResearchTarget, SourceResult
 
 
 MAX_PAGES = 5
@@ -31,8 +31,13 @@ KEYWORD_PRIORITIES = (
 class WebsiteCollector(SourceCollector):
     source_name = "website"
 
-    def collect(self, target: ResearchTarget) -> SourceResult:
+    def collect(
+        self,
+        target: ResearchTarget,
+        request: ResearchRequest | None = None,
+    ) -> SourceResult:
         collected_at = utc_now()
+        page_limit = self._page_limit(request)
 
         if not target.domain or not target.homepage_url:
             return SourceResult(
@@ -74,9 +79,14 @@ class WebsiteCollector(SourceCollector):
                     homepage = self._fetch_page(context, target.homepage_url)
                     documents.append(homepage)
 
-                    candidate_urls = self._select_candidate_urls(target, homepage.discovered_urls)
+                    candidate_urls = self._select_candidate_urls(
+                        target,
+                        homepage.discovered_urls,
+                        request=request,
+                        page_limit=page_limit,
+                    )
                     for url in candidate_urls:
-                        if len(documents) >= MAX_PAGES:
+                        if len(documents) >= page_limit:
                             break
                         try:
                             documents.append(self._fetch_page(context, url))
@@ -152,6 +162,8 @@ class WebsiteCollector(SourceCollector):
         self,
         target: ResearchTarget,
         discovered_urls: list[str],
+        request: ResearchRequest | None,
+        page_limit: int,
     ) -> list[str]:
         seen: set[str] = {target.homepage_url.rstrip("/")}
         ranked: list[tuple[int, str]] = []
@@ -165,13 +177,13 @@ class WebsiteCollector(SourceCollector):
             if urlparse(normalized).netloc != target.domain:
                 continue
 
-            priority = self._score_url(normalized)
+            priority = self._score_url(normalized, request=request)
             if priority == 0:
                 continue
             ranked.append((priority, normalized))
 
         ranked.sort(key=lambda item: (-item[0], item[1]))
-        return [url for _, url in ranked[: MAX_PAGES - 1]]
+        return [url for _, url in ranked[: max(page_limit - 1, 0)]]
 
     def _normalize_links(self, base_url: str, links: list[str]) -> list[str]:
         normalized: list[str] = []
@@ -205,13 +217,22 @@ class WebsiteCollector(SourceCollector):
         homepage_url = parsed._replace(path="", query="", fragment="").geturl().rstrip("/")
         return "homepage" if url.rstrip("/") == homepage_url else "generic"
 
-    def _score_url(self, url: str) -> int:
+    def _score_url(self, url: str, request: ResearchRequest | None = None) -> int:
         lowered = url.lower()
         score = 0
         for index, keyword in enumerate(KEYWORD_PRIORITIES):
             if keyword in lowered:
                 score += len(KEYWORD_PRIORITIES) - index
+        if request is not None:
+            for focus_keyword in request.focus_keywords():
+                if focus_keyword in lowered:
+                    score += 3
         return score
+
+    def _page_limit(self, request: ResearchRequest | None) -> int:
+        if request is None:
+            return MAX_PAGES
+        return {"quick": 3, "standard": MAX_PAGES, "deep": 7}.get(request.depth, MAX_PAGES)
 
     def _compact_error(self, exc: Exception) -> str:
         message = " ".join(str(exc).split())
