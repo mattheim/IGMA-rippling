@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igma-rippling"
+version = "0.1.0"
+description = "Baseline conversational CLI shell for the Rippling marketing assignment."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "openai>=2.6.0",
+  "python-dotenv>=1.0.1",
+]
+
+[project.scripts]
+igma-agent = "igma_agent.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
