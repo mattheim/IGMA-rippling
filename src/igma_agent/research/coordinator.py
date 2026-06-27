@@ -8,7 +8,7 @@ from igma_agent.research.collectors.ads import AdsLibraryCollector
 from igma_agent.research.collectors.press import PressCollector
 from igma_agent.research.collectors.social import SocialCollector
 from igma_agent.research.collectors.website import WebsiteCollector
-from igma_agent.research.models import ResearchReport, ResearchTarget, SourceResult
+from igma_agent.research.models import ResearchReport, ResearchRequest, ResearchTarget, SourceResult
 
 
 class ResearchCoordinator:
@@ -25,6 +25,7 @@ class ResearchCoordinator:
         self,
         target: ResearchTarget,
         sources: list[str] | None = None,
+        request: ResearchRequest | None = None,
     ) -> ResearchReport:
         requested = sources or self.available_sources()
         results: list[SourceResult] = []
@@ -40,7 +41,7 @@ class ResearchCoordinator:
                 )
                 continue
 
-            results.append(collector.collect(target))
+            results.append(collector.collect(target, request=request))
 
         return ResearchReport(
             target=target,

@@ -6,7 +6,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from igma_agent.models import utc_now
-from igma_agent.research.models import Claim, CollectedDocument, WebsiteAnalysisResult
+from igma_agent.research.models import (
+    AnalyzedSourceResult,
+    Claim,
+    CollectedDocument,
+    ResearchRequest,
+    ResearchTarget,
+    SourceResult,
+    WebsiteAnalysisResult,
+)
 from igma_agent.services.llm import LLMService
 
 
@@ -45,6 +53,7 @@ def analyze_website_documents(
     competitor: str,
     documents: list[CollectedDocument],
     llm_service: LLMService | None = None,
+    request: ResearchRequest | None = None,
 ) -> WebsiteAnalysisResult:
     """Create a minimum viable set of structured claims from website documents.
 
@@ -69,7 +78,11 @@ def analyze_website_documents(
                     "You extract public-facing marketing claims from competitor website pages. "
                     "Return only evidence-backed claims grounded in the provided documents."
                 ),
-                user_input=build_website_claim_extraction_prompt(competitor, documents),
+                user_input=build_website_claim_extraction_prompt(
+                    competitor,
+                    documents,
+                    request=request,
+                ),
                 response_model=WebsiteAnalysisResultModel,
             )
             return WebsiteAnalysisResult(
@@ -141,6 +154,7 @@ def analyze_website_documents(
 def build_website_claim_extraction_prompt(
     competitor: str,
     documents: list[CollectedDocument],
+    request: ResearchRequest | None = None,
 ) -> str:
     """Prepare a structured extraction prompt for a future LLM-backed analyzer."""
 
@@ -161,6 +175,8 @@ def build_website_claim_extraction_prompt(
     return "\n\n".join(
         [
             f"Competitor: {competitor}",
+            f"Research goal: {request.research_goal if request else 'General website positioning analysis.'}",
+            f"Focus areas: {', '.join(request.focus_areas) if request and request.focus_areas else 'general messaging'}",
             "Analyze the provided website documents and extract public marketing claims.",
             "Return a JSON object with `claims` and optional `notes`.",
             "Each claim must include: claim_text, claim_category, source_url, page_type, supporting_snippet, confidence, theme_tags.",
@@ -171,6 +187,30 @@ def build_website_claim_extraction_prompt(
             "",
             "\n\n".join(document_blocks),
         ]
+    )
+
+
+def analyze_website_source(
+    target: ResearchTarget,
+    source_result: SourceResult,
+    request: ResearchRequest,
+    llm_service: LLMService | None = None,
+) -> AnalyzedSourceResult:
+    website_analysis = analyze_website_documents(
+        competitor=target.competitor,
+        documents=source_result.documents,
+        llm_service=llm_service,
+        request=request,
+    )
+    summary = _build_summary(website_analysis)
+    return AnalyzedSourceResult(
+        source_name=source_result.source_name,
+        collection_status=source_result.status,
+        analyzed_at=website_analysis.analyzed_at,
+        summary=summary,
+        claims=website_analysis.claims,
+        notes=[*source_result.notes, *website_analysis.notes],
+        metadata={"documents_collected": len(source_result.documents)},
     )
 
 
@@ -211,3 +251,10 @@ def _infer_category_from_tags(page_type: str, tags: list[str]) -> str:
     if "competitive-displacement" in tags:
         return "differentiation"
     return "messaging"
+
+
+def _build_summary(result: WebsiteAnalysisResult) -> str:
+    if result.claims:
+        top_claim = result.claims[0]
+        return f"Website analysis found {len(result.claims)} claims led by {top_claim.claim_category} messaging."
+    return "Website analysis returned no claims."

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 
 SourceStatus = Literal["success", "empty", "blocked", "unavailable", "error"]
+ResearchDepth = Literal["quick", "standard", "deep"]
 ClaimCategory = Literal[
     "positioning",
     "messaging",
@@ -43,6 +45,69 @@ class ResearchTarget:
             domain=domain,
             homepage_url=homepage_url,
         )
+
+
+@dataclass(frozen=True)
+class ResearchRequest:
+    competitor: str
+    domain: str | None = None
+    research_goal: str = "Understand the competitor's public-facing marketing strategy."
+    focus_areas: list[str] = field(default_factory=list)
+    preferred_sources: list[str] = field(default_factory=list)
+    questions_to_answer: list[str] = field(default_factory=list)
+    depth: ResearchDepth = "standard"
+    constraints: list[str] = field(default_factory=lambda: ["public information only"])
+
+    def to_target(self) -> ResearchTarget:
+        if not self.domain:
+            return ResearchTarget.from_competitor(self.competitor)
+
+        normalized_domain = _normalize_domain(self.domain)
+        return ResearchTarget(
+            competitor=self.competitor,
+            domain=normalized_domain,
+            homepage_url=f"https://{normalized_domain}",
+        )
+
+    def requested_sources(self, available_sources: list[str]) -> list[str]:
+        requested = self.preferred_sources or self._infer_sources(available_sources)
+        if not requested:
+            requested = available_sources
+
+        deduped: list[str] = []
+        for source_name in requested:
+            if source_name in available_sources and source_name not in deduped:
+                deduped.append(source_name)
+        return deduped
+
+    def focus_keywords(self) -> list[str]:
+        raw_terms = [self.research_goal, *self.focus_areas, *self.questions_to_answer]
+        keywords: list[str] = []
+        seen: set[str] = set()
+
+        for term in raw_terms:
+            for token in re.findall(r"[a-z0-9][a-z0-9\-]{2,}", term.lower()):
+                if token not in seen:
+                    seen.add(token)
+                    keywords.append(token)
+
+        return keywords
+
+    def _infer_sources(self, available_sources: list[str]) -> list[str]:
+        text = " ".join(
+            [self.research_goal, *self.focus_areas, *self.questions_to_answer]
+        ).lower()
+        inferred: list[str] = []
+
+        def maybe_add(source_name: str, tokens: tuple[str, ...]) -> None:
+            if source_name in available_sources and any(token in text for token in tokens):
+                inferred.append(source_name)
+
+        maybe_add("website", ("pricing", "positioning", "homepage", "product", "compare"))
+        maybe_add("press", ("launch", "announcement", "press", "news", "recent"))
+        maybe_add("social", ("social", "linkedin", "post", "content", "theme"))
+        maybe_add("ads", ("ad", "ads", "campaign", "creative", "messaging"))
+        return inferred
 
 
 @dataclass
@@ -137,6 +202,28 @@ class ResearchReport:
 
 
 @dataclass
+class AnalyzedSourceResult:
+    source_name: str
+    collection_status: SourceStatus
+    analyzed_at: str
+    summary: str
+    claims: list[Claim] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_name": self.source_name,
+            "collection_status": self.collection_status,
+            "analyzed_at": self.analyzed_at,
+            "summary": self.summary,
+            "claims": [claim.to_dict() for claim in self.claims],
+            "notes": self.notes,
+            "metadata": self.metadata,
+        }
+
+
+@dataclass
 class WebsiteAnalysisResult:
     competitor: str
     analyzed_at: str
@@ -149,4 +236,20 @@ class WebsiteAnalysisResult:
             "analyzed_at": self.analyzed_at,
             "claims": [claim.to_dict() for claim in self.claims],
             "notes": self.notes,
+        }
+
+
+@dataclass
+class ResearchToolResult:
+    request: ResearchRequest
+    report: ResearchReport
+    analyses: list[AnalyzedSourceResult]
+    completed_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request": asdict(self.request),
+            "report": self.report.to_dict(),
+            "analyses": [analysis.to_dict() for analysis in self.analyses],
+            "completed_at": self.completed_at,
         }
