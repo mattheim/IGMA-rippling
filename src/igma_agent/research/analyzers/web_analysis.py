@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+from collections import Counter
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from igma_agent.models import utc_now
+from igma_agent.research.models import Claim, CollectedDocument, WebsiteAnalysisResult
+from igma_agent.services.llm import LLMService
+
+
+class ClaimModel(BaseModel):
+    claim_text: str
+    claim_category: Literal[
+        "positioning",
+        "messaging",
+        "audience",
+        "pricing",
+        "differentiation",
+        "proof_point",
+    ]
+    source_url: str
+    page_type: str
+    supporting_snippet: str
+    confidence: Literal["low", "medium", "high"]
+    theme_tags: list[str] = Field(default_factory=list)
+
+
+class WebsiteAnalysisResultModel(BaseModel):
+    claims: list[ClaimModel] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+_CATEGORY_DEFAULTS: dict[str, tuple[str, list[str], str]] = {
+    "homepage": ("positioning", ["brand", "core-message"], "medium"),
+    "pricing": ("pricing", ["pricing", "value"], "high"),
+    "product": ("messaging", ["product", "solution"], "medium"),
+    "customer-story": ("proof_point", ["customer", "proof"], "medium"),
+    "generic": ("messaging", ["website"], "low"),
+}
+
+
+def analyze_website_documents(
+    competitor: str,
+    documents: list[CollectedDocument],
+    llm_service: LLMService | None = None,
+) -> WebsiteAnalysisResult:
+    """Create a minimum viable set of structured claims from website documents.
+
+    Uses the shared LLM service when available, while preserving a deterministic
+    fallback path if model extraction fails or is not configured yet.
+    """
+    notes: list[str] = []
+
+    if not documents:
+        notes.append("No website documents were provided to the analyzer.")
+        return WebsiteAnalysisResult(
+            competitor=competitor,
+            analyzed_at=utc_now(),
+            claims=[],
+            notes=notes,
+        )
+
+    if llm_service is not None:
+        try:
+            parsed = llm_service.generate_structured(
+                instructions=(
+                    "You extract public-facing marketing claims from competitor website pages. "
+                    "Return only evidence-backed claims grounded in the provided documents."
+                ),
+                user_input=build_website_claim_extraction_prompt(competitor, documents),
+                response_model=WebsiteAnalysisResultModel,
+            )
+            return WebsiteAnalysisResult(
+                competitor=competitor,
+                analyzed_at=utc_now(),
+                claims=[
+                    Claim(
+                        claim_text=claim.claim_text,
+                        claim_category=claim.claim_category,
+                        source_url=claim.source_url,
+                        page_type=claim.page_type,
+                        supporting_snippet=claim.supporting_snippet,
+                        confidence=claim.confidence,
+                        theme_tags=list(claim.theme_tags),
+                    )
+                    for claim in parsed.claims
+                ],
+                notes=list(parsed.notes),
+            )
+        except Exception as exc:
+            notes.append(f"Structured LLM extraction failed, used fallback analyzer instead: {exc}")
+
+    claims: list[Claim] = []
+    for document in documents:
+        snippet = _excerpt(document.content_text)
+        category, theme_tags, confidence = _CATEGORY_DEFAULTS.get(
+            document.page_type,
+            _CATEGORY_DEFAULTS["generic"],
+        )
+        title_fragment = _clean_title(document.title)
+
+        claims.append(
+            Claim(
+                claim_text=f"{competitor} presents '{title_fragment}' on its {document.page_type} page.",
+                claim_category=category,
+                source_url=document.final_url,
+                page_type=document.page_type,
+                supporting_snippet=snippet,
+                confidence=confidence,
+                theme_tags=list(theme_tags),
+            )
+        )
+
+        keyword_tags = _keyword_tags(document.content_text)
+        if keyword_tags:
+            claims.append(
+                Claim(
+                    claim_text=(
+                        f"{competitor} repeatedly emphasizes {', '.join(keyword_tags[:3])} "
+                        f"on this {document.page_type} page."
+                    ),
+                    claim_category=_infer_category_from_tags(document.page_type, keyword_tags),
+                    source_url=document.final_url,
+                    page_type=document.page_type,
+                    supporting_snippet=snippet,
+                    confidence="medium",
+                    theme_tags=keyword_tags,
+                )
+            )
+
+    return WebsiteAnalysisResult(
+        competitor=competitor,
+        analyzed_at=utc_now(),
+        claims=claims,
+        notes=notes,
+    )
+
+
+def build_website_claim_extraction_prompt(
+    competitor: str,
+    documents: list[CollectedDocument],
+) -> str:
+    """Prepare a structured extraction prompt for a future LLM-backed analyzer."""
+
+    document_blocks: list[str] = []
+    for index, document in enumerate(documents, start=1):
+        document_blocks.append(
+            "\n".join(
+                [
+                    f"Document {index}",
+                    f"URL: {document.final_url}",
+                    f"Page type: {document.page_type}",
+                    f"Title: {document.title}",
+                    f"Text excerpt: {_excerpt(document.content_text, limit=1500)}",
+                ]
+            )
+        )
+
+    return "\n\n".join(
+        [
+            f"Competitor: {competitor}",
+            "Analyze the provided website documents and extract public marketing claims.",
+            "Return a JSON object with `claims` and optional `notes`.",
+            "Each claim must include: claim_text, claim_category, source_url, page_type, supporting_snippet, confidence, theme_tags.",
+            "Allowed claim_category values: positioning, messaging, audience, pricing, differentiation, proof_point.",
+            "Allowed confidence values: low, medium, high.",
+            "Base claims only on the provided documents.",
+            "Prefer 1-3 high-value claims per document and avoid duplicates.",
+            "",
+            "\n\n".join(document_blocks),
+        ]
+    )
+
+
+def _excerpt(text: str, limit: int = 280) -> str:
+    collapsed = " ".join(text.split())
+    return collapsed[:limit]
+
+
+def _clean_title(title: str) -> str:
+    return " ".join(title.split())[:120]
+
+
+def _keyword_tags(text: str) -> list[str]:
+    keyword_map = {
+        "payroll": ["payroll"],
+        "benefits": ["benefits"],
+        "hr": ["hr"],
+        "pricing": ["pricing", "transparency"],
+        "startup": ["startups"],
+        "solo": ["solopreneurs"],
+        "small business": ["smb"],
+        "switch": ["switching", "competitive-displacement"],
+        "simple": ["simplicity"],
+        "transparent": ["transparency"],
+        "compliance": ["compliance"],
+        "all-in-one": ["all-in-one"],
+    }
+    lowered = text.lower()
+    counts = Counter(tag for term, tags in keyword_map.items() if term in lowered for tag in tags)
+    return [tag for tag, _ in counts.most_common(4)]
+
+
+def _infer_category_from_tags(page_type: str, tags: list[str]) -> str:
+    if page_type == "pricing" or "pricing" in tags:
+        return "pricing"
+    if "startups" in tags or "solopreneurs" in tags or "smb" in tags:
+        return "audience"
+    if "competitive-displacement" in tags:
+        return "differentiation"
+    return "messaging"

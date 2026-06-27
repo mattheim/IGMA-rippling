@@ -6,6 +6,15 @@ from urllib.parse import urlparse
 
 
 SourceStatus = Literal["success", "empty", "blocked", "unavailable", "error"]
+ClaimCategory = Literal[
+    "positioning",
+    "messaging",
+    "audience",
+    "pricing",
+    "differentiation",
+    "proof_point",
+]
+ConfidenceLevel = Literal["low", "medium", "high"]
 
 
 def _normalize_domain(value: str) -> str:
@@ -49,6 +58,32 @@ class CollectedDocument:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class Claim:
+    claim_text: str
+    claim_category: ClaimCategory
+    source_url: str
+    page_type: str
+    supporting_snippet: str
+    confidence: ConfidenceLevel
+    theme_tags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "Claim":
+        return cls(
+            claim_text=payload["claim_text"],
+            claim_category=payload["claim_category"],
+            source_url=payload["source_url"],
+            page_type=payload["page_type"],
+            supporting_snippet=payload["supporting_snippet"],
+            confidence=payload["confidence"],
+            theme_tags=list(payload.get("theme_tags", [])),
+        )
 
 
 @dataclass
@@ -98,4 +133,20 @@ class ResearchReport:
             "target": asdict(self.target),
             "created_at": self.created_at,
             "results": [result.to_dict() for result in self.results],
+        }
+
+
+@dataclass
+class WebsiteAnalysisResult:
+    competitor: str
+    analyzed_at: str
+    claims: list[Claim] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "competitor": self.competitor,
+            "analyzed_at": self.analyzed_at,
+            "claims": [claim.to_dict() for claim in self.claims],
+            "notes": self.notes,
         }
