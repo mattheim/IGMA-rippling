@@ -40,16 +40,31 @@ OPENAI_MODEL=gpt-4.1-mini
 Start a new session:
 
 ```bash
-python -m igma_agent.cli analyze gusto.com
+python -m igma_agent analyze
+```
+
+Natural conversational start also works:
+
+```bash
+python -m igma_agent
+python -m igma_agent.cli
+python -m igma_agent.cli Hello
 ```
 
 Resume an existing session:
 
 ```bash
-python -m igma_agent.cli resume <session-id>
+python -m igma_agent resume <session-id>
+```
+
+Direct module invocation also works:
+
+```bash
+python -m igma_agent.cli analyze
 ```
 
 Available in-session commands:
+- `/research <goal>`
 - `/status`
 - `/help`
 - `/exit`
@@ -73,3 +88,11 @@ This step adds the first research subsystem for public-source collection.
 - `ads`: placeholder
 
 The simplest current usage is importing `collect_research()` from `src/igma_agent/research_layer.py` and passing a domain such as `gusto.com`.
+
+The conversational shell can also trigger the current research tool directly:
+
+```text
+/research pricing and SMB positioning
+```
+
+That command currently runs a website-focused research pass, saves JSON and Markdown artifacts in the active session directory, and prints a short claim summary back into the conversation. If the session has no competitor yet, tell the assistant which competitor or domain to analyze first.

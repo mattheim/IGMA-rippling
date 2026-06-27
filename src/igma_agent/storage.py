@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from igma_agent.models import SessionState, utc_now
+from igma_agent.research.models import ResearchToolResult
 
 
 class SessionStore:
@@ -12,7 +13,7 @@ class SessionStore:
         self._base_dir = base_dir
         self._base_dir.mkdir(parents=True, exist_ok=True)
 
-    def create_session(self, competitor: str, model: str) -> SessionState:
+    def create_session(self, competitor: str | None, model: str) -> SessionState:
         session_id = self._build_session_id(competitor)
         session = SessionState(
             session_id=session_id,
@@ -45,11 +46,27 @@ class SessionStore:
         )
         transcript_path.write_text(self._render_transcript(session), encoding="utf-8")
 
+    def save_research_result(self, session_id: str, result: ResearchToolResult) -> tuple[Path, Path]:
+        session_dir = self.session_dir(session_id)
+        session_dir.mkdir(parents=True, exist_ok=True)
+
+        timestamp = utc_now().replace(":", "-")
+        json_path = session_dir / f"research-{timestamp}.json"
+        markdown_path = session_dir / f"research-{timestamp}.md"
+
+        json_path.write_text(
+            json.dumps(result.to_dict(), indent=2),
+            encoding="utf-8",
+        )
+        markdown_path.write_text(self._render_research_summary(result), encoding="utf-8")
+        return json_path, markdown_path
+
     def session_dir(self, session_id: str) -> Path:
         return self._base_dir / session_id
 
-    def _build_session_id(self, competitor: str) -> str:
-        slug = re.sub(r"[^a-z0-9]+", "-", competitor.lower()).strip("-")
+    def _build_session_id(self, competitor: str | None) -> str:
+        base_value = competitor or "session"
+        slug = re.sub(r"[^a-z0-9]+", "-", base_value.lower()).strip("-")
         timestamp = utc_now().replace(":", "-")
         return f"{slug}-{timestamp}"
 
@@ -57,7 +74,7 @@ class SessionStore:
         lines = [
             f"# Session {session.session_id}",
             "",
-            f"- Competitor: {session.competitor}",
+            f"- Competitor: {session.competitor or 'not set yet'}",
             f"- Model: {session.model}",
             f"- Created: {session.created_at}",
             f"- Updated: {session.updated_at}",
@@ -91,5 +108,45 @@ class SessionStore:
                     "",
                 ]
             )
+
+        return "\n".join(lines).strip() + "\n"
+
+    def _render_research_summary(self, result: ResearchToolResult) -> str:
+        lines = [
+            f"# Research Run for {result.request.competitor}",
+            "",
+            f"- Goal: {result.request.research_goal}",
+            f"- Sources: {', '.join(result.request.preferred_sources) if result.request.preferred_sources else 'auto'}",
+            f"- Depth: {result.request.depth}",
+            f"- Completed: {result.completed_at}",
+            "",
+        ]
+
+        for analysis in result.analyses:
+            lines.extend(
+                [
+                    f"## {analysis.source_name.title()}",
+                    "",
+                    f"- Collection status: {analysis.collection_status}",
+                    f"- Summary: {analysis.summary}",
+                ]
+            )
+            if analysis.notes:
+                lines.append(f"- Notes: {' | '.join(analysis.notes)}")
+            lines.append("")
+
+            for claim in analysis.claims[:10]:
+                lines.extend(
+                    [
+                        f"### {claim.claim_category.title()}",
+                        "",
+                        claim.claim_text,
+                        "",
+                        f"- Confidence: {claim.confidence}",
+                        f"- Source: {claim.source_url}",
+                        f"- Tags: {', '.join(claim.theme_tags) if claim.theme_tags else 'none'}",
+                        "",
+                    ]
+                )
 
         return "\n".join(lines).strip() + "\n"

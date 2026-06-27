@@ -7,27 +7,21 @@ from igma_agent.agent import ConversationalAgent
 from igma_agent.config import AppConfig, load_config
 from igma_agent.models import SessionState
 from igma_agent.openai_client import OpenAIModelClient
+from igma_agent.research.tool import ResearchTool
+from igma_agent.services import LLMService
 from igma_agent.storage import SessionStore
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="igma-agent",
-        description="Baseline conversational CLI shell for the IGMA assignment.",
+        description="Conversational CLI shell for the IGMA assignment.",
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    analyze_parser = subparsers.add_parser(
-        "analyze",
-        help="Start a new conversational session for a competitor.",
+    parser.add_argument(
+        "args",
+        nargs="*",
+        help="Start a new session, optionally with an initial message, or use `resume <session-id>`.",
     )
-    analyze_parser.add_argument("competitor", help="Competitor name or domain.")
-
-    resume_parser = subparsers.add_parser(
-        "resume",
-        help="Resume a saved conversational session.",
-    )
-    resume_parser.add_argument("session_id", help="Saved session identifier.")
 
     return parser
 
@@ -35,21 +29,47 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    command, payload = resolve_cli_args(parser, args.args)
 
     config = load_config()
     store = SessionStore(config.runs_dir)
     client = OpenAIModelClient(config.openai_api_key, config.openai_model)
-    agent = ConversationalAgent(client, store)
+    research_tool = ResearchTool(
+        llm_service=LLMService(
+            api_key=config.openai_api_key,
+            default_model=config.openai_model,
+        )
+    )
+    agent = ConversationalAgent(client, store, research_tool=research_tool)
 
     try:
-        if args.command == "analyze":
-            session = store.create_session(args.competitor, config.openai_model)
+        if command == "start":
+            session = store.create_session(None, config.openai_model)
         else:
-            session = store.load_session(args.session_id)
+            session = store.load_session(payload)
     except FileNotFoundError as exc:
         raise SystemExit(str(exc)) from exc
 
-    run_shell(session, agent, store, config)
+    initial_user_message = payload if command == "start" else None
+    run_shell(session, agent, store, config, initial_user_message=initial_user_message)
+
+
+def resolve_cli_args(
+    parser: argparse.ArgumentParser,
+    raw_args: list[str],
+) -> tuple[str, str | None]:
+    if not raw_args:
+        return "start", None
+
+    if raw_args[0] == "resume":
+        if len(raw_args) != 2:
+            parser.error("`resume` requires exactly one session id.")
+        return "resume", raw_args[1]
+
+    if raw_args[0] == "analyze":
+        return "start", " ".join(raw_args[1:]).strip() or None
+
+    return "start", " ".join(raw_args).strip()
 
 
 def run_shell(
@@ -57,6 +77,7 @@ def run_shell(
     agent: ConversationalAgent,
     store: SessionStore,
     config: AppConfig,
+    initial_user_message: str | None = None,
 ) -> None:
     print_header(session, config)
 
@@ -66,6 +87,15 @@ def run_shell(
         raise SystemExit(f"Unable to start the conversation: {exc}") from exc
 
     print_message("assistant", opening)
+
+    if initial_user_message:
+        print_message("you", initial_user_message)
+        try:
+            assistant_reply = agent.reply(session, initial_user_message)
+        except Exception as exc:
+            print(f"assistant> Request failed: {exc}\n")
+            return
+        print_message("assistant", assistant_reply)
 
     while True:
         try:
@@ -92,6 +122,29 @@ def run_shell(
             print_status(session, store)
             continue
 
+        lowered_input = user_input.lower()
+        if lowered_input.startswith("/researchtool"):
+            research_goal = user_input[len("/researchTool") :].strip()
+            try:
+                assistant_reply, _ = agent.run_research(session, research_goal)
+            except Exception as exc:
+                print(f"assistant> Research failed: {exc}\n")
+                continue
+
+            print_message("assistant", assistant_reply)
+            continue
+
+        if lowered_input.startswith("/research"):
+            research_goal = user_input[len("/research") :].strip()
+            try:
+                assistant_reply, _ = agent.run_research(session, research_goal)
+            except Exception as exc:
+                print(f"assistant> Research failed: {exc}\n")
+                continue
+
+            print_message("assistant", assistant_reply)
+            continue
+
         try:
             assistant_reply = agent.reply(session, user_input)
         except Exception as exc:
@@ -103,7 +156,7 @@ def run_shell(
 
 def print_header(session: SessionState, config: AppConfig) -> None:
     print(f"Session: {session.session_id}")
-    print(f"Competitor: {session.competitor}")
+    print(f"Competitor: {session.competitor or 'not set yet'}")
     print(f"Model: {session.model}")
     print(f"Artifacts: {store_path(config.runs_dir, session.session_id)}")
     print("Type /help for commands.\n")
@@ -111,6 +164,10 @@ def print_header(session: SessionState, config: AppConfig) -> None:
 
 def print_help() -> None:
     print("Commands:")
+    print("  Start with `python -m igma_agent.cli` and then chat naturally")
+    print("  Resume with `python -m igma_agent.cli resume <session-id>`")
+    print("  /research <goal>  Run a website research pass for the active competitor")
+    print("  /researchTool     Alias for /research")
     print("  /status  Show the current session summary")
     print("  /help    Show available commands")
     print("  /exit    Save and exit the session")
@@ -118,7 +175,7 @@ def print_help() -> None:
 
 def print_status(session: SessionState, store: SessionStore) -> None:
     print(f"Session id: {session.session_id}")
-    print(f"Competitor: {session.competitor}")
+    print(f"Competitor: {session.competitor or 'not set yet'}")
     print(f"Model: {session.model}")
     print(f"Turns: {len(session.turns)}")
     print(f"Updated: {session.updated_at}")
@@ -135,3 +192,7 @@ def print_message(role: str, content: str) -> None:
 
 def store_path(runs_dir, session_id: str) -> str:
     return str(runs_dir / session_id)
+
+
+if __name__ == "__main__":
+    main()
