@@ -30,6 +30,7 @@ class TurnRecord:
 class SessionState:
     session_id: str
     competitor: str | None
+    domain: str | None
     model: str
     created_at: str
     updated_at: str
@@ -67,6 +68,7 @@ class SessionState:
         return cls(
             session_id=payload["session_id"],
             competitor=payload.get("competitor"),
+            domain=payload.get("domain"),
             model=payload["model"],
             created_at=payload["created_at"],
             updated_at=payload["updated_at"],

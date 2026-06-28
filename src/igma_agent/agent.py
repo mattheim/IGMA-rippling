@@ -1,13 +1,35 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from igma_agent.models import SessionState
-from igma_agent.research.models import ResearchRequest, ResearchTarget, ResearchToolResult
+from igma_agent.prompts import (
+    AGENT_LOOP_SYSTEM_PROMPT,
+    build_agent_loop_input,
+    build_bootstrap_message,
+)
+from igma_agent.research.models import ResearchDepth, ResearchRequest, ResearchTarget, ResearchToolResult
 from igma_agent.research.tool import ResearchTool
 from igma_agent.openai_client import OpenAIModelClient
-from igma_agent.prompts import build_bootstrap_message
+from igma_agent.services import LLMService
 from igma_agent.storage import SessionStore
+
+MAX_AGENT_STEPS = 3
+ToolSourceName = Literal["website", "press", "social", "ads"]
+
+
+class AgentDecision(BaseModel):
+    action: Literal["ask_user", "run_research", "respond"]
+    assistant_message: str = ""
+    competitor: str | None = None
+    domain: str | None = None
+    research_goal: str | None = None
+    focus_areas: list[str] = Field(default_factory=list)
+    preferred_sources: list[ToolSourceName] = Field(default_factory=list)
+    depth: ResearchDepth = "quick"
 
 
 class ConversationalAgent:
@@ -15,46 +37,65 @@ class ConversationalAgent:
         self,
         client: OpenAIModelClient,
         store: SessionStore,
+        llm_service: LLMService,
         research_tool: ResearchTool | None = None,
     ) -> None:
         self._client = client
         self._store = store
+        self._llm_service = llm_service
         self._research_tool = research_tool
 
     def ensure_opening(self, session: SessionState) -> str:
         if session.assistant_opening:
             return session.assistant_opening
 
-        reply = self._client.respond(build_bootstrap_message(session.competitor))
+        opening_target = session.competitor or session.domain
+        reply = self._client.respond(build_bootstrap_message(opening_target))
         session.add_opening(reply.text, reply.response_id)
         self._store.save_session(session)
         return reply.text
 
     def reply(self, session: SessionState, user_message: str) -> str:
-        inferred_competitor = self._infer_competitor(session, user_message)
-        reply = self._client.respond(
-            user_message=user_message,
-            previous_response_id=session.latest_response_id,
+        self._update_session_target(session, user_message)
+        tool_observations: list[str] = []
+
+        for _ in range(MAX_AGENT_STEPS):
+            decision = self._plan_next_action(session, user_message, tool_observations)
+            self._apply_decision_target(session, decision)
+
+            if decision.action == "run_research":
+                try:
+                    observation = self._execute_research_step(session, decision, fallback_goal=user_message)
+                except RuntimeError as exc:
+                    assistant_reply = str(exc)
+                    session.add_turn(user_message, assistant_reply, None)
+                    self._store.save_session(session)
+                    return assistant_reply
+                tool_observations.append(observation)
+                continue
+
+            assistant_reply = decision.assistant_message.strip() or self._fallback_reply(session)
+            session.add_turn(user_message, assistant_reply, None)
+            self._store.save_session(session)
+            return assistant_reply
+
+        assistant_reply = (
+            tool_observations[-1]
+            if tool_observations
+            else "I’m not confident enough to proceed. Please give me the competitor domain and the specific focus area you want analyzed."
         )
-        if inferred_competitor and session.competitor != inferred_competitor:
-            session.competitor = inferred_competitor
-        session.add_turn(user_message, reply.text, reply.response_id)
+        session.add_turn(user_message, assistant_reply, None)
         self._store.save_session(session)
-        return reply.text
+        return assistant_reply
 
     def run_research(self, session: SessionState, goal: str = "") -> tuple[str, ResearchToolResult]:
         if self._research_tool is None:
             raise RuntimeError("Research tool is not configured for this agent.")
-        if not session.competitor:
-            inferred_competitor = self._infer_competitor(session, goal)
-            if inferred_competitor:
-                session.competitor = inferred_competitor
-        if not session.competitor:
-            raise RuntimeError(
-                "No competitor is set yet. Tell the assistant which competitor or domain to analyze first."
-            )
-
-        request = self._build_research_request(session, goal)
+        self._update_session_target(session, goal)
+        request = self._build_research_request(
+            session,
+            goal or "Understand the competitor's website positioning, pricing, and messaging.",
+        )
         result = self._research_tool.run(request)
         json_path, markdown_path = self._store.save_research_result(session.session_id, result)
         reply = self._format_research_reply(result, json_path=str(json_path), markdown_path=str(markdown_path))
@@ -62,26 +103,67 @@ class ConversationalAgent:
         self._store.save_session(session)
         return reply, result
 
-    def _build_research_request(self, session: SessionState, goal: str) -> ResearchRequest:
-        if not session.competitor:
+    def _plan_next_action(
+        self,
+        session: SessionState,
+        user_message: str,
+        tool_observations: list[str],
+    ) -> AgentDecision:
+        recent_conversation = self._render_recent_conversation(session)
+        tool_observations_text = "\n\n".join(tool_observations)
+        planner_input = build_agent_loop_input(
+            competitor=session.competitor,
+            domain=session.domain,
+            latest_user_message=user_message,
+            recent_conversation=recent_conversation,
+            tool_observations=tool_observations_text,
+        )
+        try:
+            return self._llm_service.generate_structured(
+                instructions=AGENT_LOOP_SYSTEM_PROMPT,
+                user_input=planner_input,
+                response_model=AgentDecision,
+            )
+        except Exception:
+            return self._fallback_decision(session, user_message, tool_observations)
+
+    def _build_research_request(
+        self,
+        session: SessionState,
+        goal: str,
+        *,
+        focus_areas: list[str] | None = None,
+        preferred_sources: list[ToolSourceName] | None = None,
+        depth: ResearchDepth = "quick",
+        domain_override: str | None = None,
+        competitor_override: str | None = None,
+    ) -> ResearchRequest:
+        competitor_value = competitor_override or session.competitor or session.domain
+        if not competitor_value:
             raise RuntimeError("No competitor is set for this session.")
-        target = ResearchTarget.from_competitor(session.competitor)
-        if not target.domain:
+
+        domain_value = domain_override or session.domain
+        if not domain_value:
+            target = ResearchTarget.from_competitor(competitor_value)
+            domain_value = target.domain or None
+
+        if not domain_value:
             raise RuntimeError(
-                f"Research currently needs a domain for website collection. I captured '{session.competitor}', "
+                f"Research currently needs a domain for website collection. I captured '{competitor_value}', "
                 "but not a domain yet. Please provide something like `gusto.com`."
             )
         normalized_goal = goal.strip() or "Understand the competitor's website positioning, pricing, and messaging."
-        focus_areas = self._extract_focus_areas(normalized_goal)
+        normalized_focus_areas = focus_areas or self._extract_focus_areas(normalized_goal)
+        session.domain = domain_value
 
         return ResearchRequest(
-            competitor=session.competitor,
-            domain=target.domain or None,
+            competitor=competitor_value,
+            domain=domain_value,
             research_goal=normalized_goal,
-            focus_areas=focus_areas,
-            preferred_sources=["website"],
-            questions_to_answer=self._build_questions(focus_areas),
-            depth="quick",
+            focus_areas=normalized_focus_areas,
+            preferred_sources=list(preferred_sources or ["website"]),
+            questions_to_answer=self._build_questions(normalized_focus_areas),
+            depth=depth,
         )
 
     def _extract_focus_areas(self, goal: str) -> list[str]:
@@ -141,17 +223,38 @@ class ConversationalAgent:
 
         return "\n".join(lines).strip()
 
-    def _infer_competitor(self, session: SessionState, user_message: str) -> str | None:
-        if session.competitor:
-            return None
+    def _update_session_target(self, session: SessionState, user_message: str) -> None:
+        inferred_domain = self._infer_domain(user_message)
+        if inferred_domain:
+            session.domain = inferred_domain
+            if session.competitor is None:
+                session.competitor = inferred_domain
 
+        inferred_competitor = self._infer_competitor(user_message)
+        if inferred_competitor and session.competitor != inferred_competitor:
+            session.competitor = inferred_competitor
+
+    def _apply_decision_target(self, session: SessionState, decision: AgentDecision) -> None:
+        if decision.domain:
+            session.domain = decision.domain
+            if not session.competitor:
+                session.competitor = decision.domain
+        if decision.competitor:
+            session.competitor = decision.competitor
+
+    def _infer_domain(self, user_message: str) -> str | None:
         message = user_message.strip()
         if not message:
             return None
-
         domain_match = re.search(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", message.lower())
         if domain_match:
             return domain_match.group(0)
+        return None
+
+    def _infer_competitor(self, user_message: str) -> str | None:
+        message = user_message.strip()
+        if not message:
+            return None
 
         phrase_patterns = [
             r"(?:analyze|research|review|check|investigate|compare|look at)\s+"
@@ -188,3 +291,70 @@ class ConversationalAgent:
             flags=re.IGNORECASE,
         ).strip(" .,:;!?")
         return cleaned
+
+    def _render_recent_conversation(self, session: SessionState, max_turns: int = 6) -> str:
+        lines: list[str] = []
+        for turn in session.turns[-max_turns:]:
+            lines.append(f"User: {turn.user_message}")
+            lines.append(f"Assistant: {turn.assistant_message}")
+        return "\n".join(lines)
+
+    def _execute_research_step(
+        self,
+        session: SessionState,
+        decision: AgentDecision,
+        *,
+        fallback_goal: str,
+    ) -> str:
+        if self._research_tool is None:
+            return "Research tool is not configured, so I cannot run live research."
+
+        request = self._build_research_request(
+            session,
+            decision.research_goal or fallback_goal,
+            focus_areas=decision.focus_areas or None,
+            preferred_sources=decision.preferred_sources or None,
+            depth=decision.depth,
+            domain_override=decision.domain,
+            competitor_override=decision.competitor,
+        )
+        result = self._research_tool.run(request)
+        json_path, markdown_path = self._store.save_research_result(session.session_id, result)
+        return self._format_research_reply(
+            result,
+            json_path=str(json_path),
+            markdown_path=str(markdown_path),
+        )
+
+    def _fallback_decision(
+        self,
+        session: SessionState,
+        user_message: str,
+        tool_observations: list[str],
+    ) -> AgentDecision:
+        lowered = user_message.lower()
+        if tool_observations:
+            return AgentDecision(action="respond", assistant_message=tool_observations[-1])
+        if any(token in lowered for token in ("research", "analyze", "pricing", "positioning", "messaging")):
+            if not session.domain and not self._infer_domain(user_message):
+                return AgentDecision(
+                    action="ask_user",
+                    assistant_message="I can run live website research, but I need the company domain first. Please provide something like `gusto.com`.",
+                )
+            return AgentDecision(
+                action="run_research",
+                assistant_message="",
+                research_goal=user_message,
+                focus_areas=self._extract_focus_areas(user_message),
+                preferred_sources=["website"],
+                depth="quick",
+            )
+        return AgentDecision(
+            action="ask_user",
+            assistant_message="Which competitor or domain do you want analyzed, and what should I focus on?",
+        )
+
+    def _fallback_reply(self, session: SessionState) -> str:
+        if session.domain or session.competitor:
+            return "Tell me what you want to learn about this competitor, and I’ll decide whether to ask a clarifying question or run research."
+        return "Which competitor or domain do you want analyzed?"

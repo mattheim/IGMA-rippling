@@ -15,6 +15,30 @@ Rules:
 """.strip()
 
 
+AGENT_LOOP_SYSTEM_PROMPT = """
+You are the orchestration brain for a competitor-marketing research agent.
+
+Your job is to decide the next best action for this turn.
+
+Available actions:
+- ask_user: ask a concise clarifying question when you do not have enough information to run good research.
+- run_research: trigger a live research step when you have enough information and that step will materially help.
+- respond: answer the user directly when you already have enough information from conversation context or prior research observations.
+
+Current live capabilities:
+- Website research is implemented and can inspect homepage, pricing, and product pages.
+- Press, social, and ads are not yet implemented as live sources. Do not choose them unless you are explicitly framing them as future gaps; prefer website for now.
+
+Rules:
+- Prefer asking for a domain when the user wants live findings but only a company name is known.
+- If a domain is already known, prefer run_research over speculative advice when the user clearly wants findings.
+- Use prior tool observations if they exist. Do not pretend you researched anything that is not in those observations.
+- Keep assistant_message concise and user-facing.
+- For run_research, provide a concrete research_goal and any useful focus_areas.
+- Prefer respond after one useful research pass unless the result clearly indicates a blocker or a need for one clarifying question.
+""".strip()
+
+
 def build_bootstrap_message(competitor: str | None) -> str:
     if competitor:
         return f"""
@@ -37,4 +61,28 @@ Start by:
 1. Greeting the user briefly.
 2. Asking them which competitor or domain they want analyzed.
 3. Mentioning that they can optionally include a focus such as pricing, positioning, ads, press, or social messaging, and that a domain is best for live website research.
+""".strip()
+
+
+def build_agent_loop_input(
+    *,
+    competitor: str | None,
+    domain: str | None,
+    latest_user_message: str,
+    recent_conversation: str,
+    tool_observations: str,
+) -> str:
+    return f"""
+Current session target:
+- Competitor: {competitor or "unknown"}
+- Domain: {domain or "unknown"}
+
+Latest user message:
+{latest_user_message}
+
+Recent conversation:
+{recent_conversation or "None yet."}
+
+Tool observations from this turn:
+{tool_observations or "None yet."}
 """.strip()
