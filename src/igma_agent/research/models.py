@@ -111,7 +111,7 @@ class ResearchRequest:
         maybe_add("website", ("pricing", "positioning", "homepage", "product", "compare"))
         maybe_add("press", ("launch", "announcement", "press", "news", "recent", "release", "update"))
         maybe_add("social", ("social", "linkedin", "post", "content", "theme"))
-        maybe_add("ads", ("ad", "ads", "campaign", "creative", "messaging"))
+        maybe_add("ads", ("ad", "ads", "campaign", "creative", "paid", "cta"))
         return inferred
 
 

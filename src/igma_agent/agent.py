@@ -232,6 +232,13 @@ class ConversationalAgent:
             "positioning": "positioning",
             "message": "messaging",
             "messaging": "messaging",
+            "ads": "paid ads",
+            "paid": "paid ads",
+            "campaign": "paid ads",
+            "creative": "paid ads",
+            "cta": "paid ads",
+            "ad library": "paid ads",
+            "transparency": "paid ads",
             "smb": "SMB positioning",
             "small business": "SMB positioning",
             "startup": "startup messaging",
@@ -272,6 +279,8 @@ class ConversationalAgent:
             questions.append("What messaging themes are repeated across the website?")
         if "recent changes" in focus_areas:
             questions.append("What launches, announcements, or product updates appear recently?")
+        if "paid ads" in focus_areas:
+            questions.append("What messaging angles, CTAs, and offer language appear in public paid ads?")
         if "social themes" in focus_areas:
             questions.append("What themes are amplified on public channels like YouTube or webinars?")
         if "public reaction" in focus_areas:
@@ -281,6 +290,8 @@ class ConversationalAgent:
     def _default_sources_for_focus_areas(self, focus_areas: list[str]) -> list[ToolSourceName]:
         if "recent changes" in focus_areas:
             return ["press"]
+        if "paid ads" in focus_areas:
+            return ["ads"]
         if "social themes" in focus_areas or "public reaction" in focus_areas:
             return ["social"]
         return ["website"]
@@ -458,6 +469,13 @@ class ConversationalAgent:
                 "launch",
                 "news",
                 "product update",
+                "ads",
+                "paid",
+                "campaign",
+                "creative",
+                "cta",
+                "ad library",
+                "transparency",
                 "social",
                 "youtube",
                 "reddit",
@@ -470,7 +488,7 @@ class ConversationalAgent:
             if not session.domain and not self._infer_domain(user_message):
                 return AgentDecision(
                     action="ask_user",
-                    assistant_message="I can run live website, press, and social research, but I need the company domain first. Please provide something like `gusto.com`.",
+                    assistant_message="I can run live website, press, social, and public ads research, but I need the company domain first. Please provide something like `gusto.com`.",
                 )
             preferred_sources: list[ToolSourceName] = ["website"]
             if any(
@@ -478,6 +496,8 @@ class ConversationalAgent:
                 for token in ("recent", "announcement", "launch", "news", "product update", "release")
             ):
                 preferred_sources = ["press"]
+            elif any(token in lowered for token in ("ads", "paid", "campaign", "creative", "cta", "ad library", "transparency")):
+                preferred_sources = ["ads"]
             elif any(
                 token in lowered
                 for token in ("social", "youtube", "reddit", "engagement", "sentiment", "reaction", "community")
@@ -600,6 +620,7 @@ class ConversationalAgent:
                 "No research has been collected yet.",
                 "Website positioning and pricing coverage is missing.",
                 "Recent changes and announcement coverage is missing.",
+                "Public paid-ad creative and CTA coverage is missing.",
                 "Public social theme and reaction coverage is missing.",
             ]
 
@@ -611,11 +632,13 @@ class ConversationalAgent:
             gaps.append("Website positioning and pricing coverage is missing or incomplete.")
         if coverage.get("press") != "success":
             gaps.append("Recent changes, launches, and announcement coverage is missing or incomplete.")
+        if coverage.get("ads") != "success":
+            gaps.append("Public paid-ad creative, CTA, and messaging coverage is missing or incomplete.")
         if coverage.get("social") != "success":
             gaps.append("Public social themes and public reaction coverage is missing or incomplete.")
         if not brief_state.claims:
             gaps.append("No evidence-backed claims have been collected yet.")
-        return gaps or ["Coverage exists across the current live sources. Deeper follow-up can focus on pricing, positioning, recent changes, or public reaction."]
+        return gaps or ["Coverage exists across the current live sources. Deeper follow-up can focus on pricing, positioning, recent changes, public ads, or public reaction."]
 
     def _latest_source_statuses(self, brief_state: CompetitorBriefState) -> dict[str, str]:
         latest_statuses: dict[str, str] = {}
@@ -644,17 +667,20 @@ class ConversationalAgent:
         coverage = self._latest_source_statuses(brief_state) if brief_state else {}
         has_website = coverage.get("website") == "success"
         has_press = coverage.get("press") == "success"
+        has_ads = coverage.get("ads") == "success"
         has_social = coverage.get("social") == "success"
 
         if not has_website:
             return f"For {target}, should I start with website positioning and pricing, or is there a narrower area you want first?"
-        if not has_press and not has_social:
-            return f"I have the website baseline for {target}. Should I check recent launches and announcements next, or public reaction on YouTube and Reddit?"
+        if not has_press and not has_ads:
+            return f"I have the website baseline for {target}. Should I check recent launches and announcements next, or public paid-ad messaging and CTAs?"
         if not has_press:
             return f"I have baseline positioning for {target}. Should I look for recent launches, announcements, and product updates next?"
+        if not has_ads:
+            return f"I have the website and recent-change baseline for {target}. Should I check public paid-ad messaging and CTAs next?"
         if not has_social:
-            return f"I have the website and recent-change baseline for {target}. Should I check public social themes and reaction next?"
-        return f"We have a baseline brief for {target}. Do you want to dig deeper into pricing, positioning, recent changes, or public reaction?"
+            return f"I have website, recent-change, and paid-ad coverage for {target}. Should I check public social themes and reaction next?"
+        return f"We have a baseline brief for {target}. Do you want to dig deeper into pricing, positioning, recent changes, paid ads, or public reaction?"
 
     def _looks_like_export_request(self, user_message: str) -> bool:
         lowered = user_message.lower()

@@ -1,6 +1,13 @@
 """Analyzer functions that convert collected source data into structured findings."""
 
 from igma_agent.research.analyzers.base import AnalyzerRegistry
+from igma_agent.research.analyzers.ads_analysis import (
+    AdsAnalysisResultModel,
+    AdsClaimModel,
+    analyze_ads_documents,
+    analyze_ads_source,
+    build_ads_claim_extraction_prompt,
+)
 from igma_agent.research.analyzers.press_analysis import (
     PressAnalysisResultModel,
     PressClaimModel,
@@ -25,6 +32,11 @@ from igma_agent.research.analyzers.web_analysis import (
 
 __all__ = [
     "AnalyzerRegistry",
+    "AdsAnalysisResultModel",
+    "AdsClaimModel",
+    "analyze_ads_documents",
+    "analyze_ads_source",
+    "build_ads_claim_extraction_prompt",
     "PressAnalysisResultModel",
     "PressClaimModel",
     "analyze_press_documents",
