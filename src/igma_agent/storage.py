@@ -18,6 +18,7 @@ class SessionStore:
         session = SessionState(
             session_id=session_id,
             competitor=competitor,
+            domain=None,
             model=model,
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -75,6 +76,7 @@ class SessionStore:
             f"# Session {session.session_id}",
             "",
             f"- Competitor: {session.competitor or 'not set yet'}",
+            f"- Domain: {session.domain or 'not set yet'}",
             f"- Model: {session.model}",
             f"- Created: {session.created_at}",
             f"- Updated: {session.updated_at}",

@@ -34,13 +34,12 @@ def main() -> None:
     config = load_config()
     store = SessionStore(config.runs_dir)
     client = OpenAIModelClient(config.openai_api_key, config.openai_model)
-    research_tool = ResearchTool(
-        llm_service=LLMService(
-            api_key=config.openai_api_key,
-            default_model=config.openai_model,
-        )
+    llm_service = LLMService(
+        api_key=config.openai_api_key,
+        default_model=config.openai_model,
     )
-    agent = ConversationalAgent(client, store, research_tool=research_tool)
+    research_tool = ResearchTool(llm_service=llm_service)
+    agent = ConversationalAgent(client, store, llm_service=llm_service, research_tool=research_tool)
 
     try:
         if command == "start":
@@ -157,6 +156,7 @@ def run_shell(
 def print_header(session: SessionState, config: AppConfig) -> None:
     print(f"Session: {session.session_id}")
     print(f"Competitor: {session.competitor or 'not set yet'}")
+    print(f"Domain: {session.domain or 'not set yet'}")
     print(f"Model: {session.model}")
     print(f"Artifacts: {store_path(config.runs_dir, session.session_id)}")
     print("Type /help for commands.\n")
@@ -176,6 +176,7 @@ def print_help() -> None:
 def print_status(session: SessionState, store: SessionStore) -> None:
     print(f"Session id: {session.session_id}")
     print(f"Competitor: {session.competitor or 'not set yet'}")
+    print(f"Domain: {session.domain or 'not set yet'}")
     print(f"Model: {session.model}")
     print(f"Turns: {len(session.turns)}")
     print(f"Updated: {session.updated_at}")
