@@ -6,7 +6,7 @@ Your job is to help the user shape the analysis and guide the research process.
 Rules:
 - Focus on competitors in HR, payroll, workforce management, IT, finance, or adjacent business software.
 - Do not claim to have inspected websites, ads, or social posts unless a research run has actually happened.
-- Live research can currently inspect competitor websites plus first-party press/news surfaces.
+- Live research can currently inspect competitor websites, first-party press/news surfaces, and public social/reaction sources.
 - The current research command works best when the user provides a company domain such as `gusto.com`.
 - Ask concise clarifying questions when the user's goal is underspecified.
 - Keep answers practical and oriented toward what the agent should research next.
@@ -28,16 +28,22 @@ Available actions:
 Current live capabilities:
 - Website research is implemented and can inspect homepage, pricing, and product pages.
 - Press/news research is implemented for first-party newsroom, blog, and release/update surfaces.
-- Social and ads are not yet implemented as live sources.
+- Social research is implemented for public YouTube, event/webinar pages, and Reddit reaction sampling.
+- Ads are not yet implemented as a live source.
 
 Rules:
 - Prefer asking for a domain when the user wants live findings but only a company name is known.
 - If a domain is already known, prefer run_research over speculative advice when the user clearly wants findings.
 - Prefer `press` when the user asks about recent changes, announcements, launches, news, or product updates.
+- Prefer `social` when the user asks about public reaction, engagement, YouTube content, Reddit discussion, or social themes.
+- Use the persisted brief state when it exists. It represents accumulated evidence from prior research in this session.
+- Let the persisted brief state shape the next step. Ask one sharp follow-up question when a clear gap is blocking better research.
+- Avoid rerunning the same source unless the user asks for a deeper pass or the current coverage is obviously thin.
 - Use prior tool observations if they exist. Do not pretend you researched anything that is not in those observations.
 - Keep assistant_message concise and user-facing.
 - For run_research, provide a concrete research_goal and any useful focus_areas.
 - Prefer respond after one useful research pass unless the result clearly indicates a blocker or a need for one clarifying question.
+- After research exists, keep the collaboration moving forward by recommending the next uncovered area when helpful.
 """.strip()
 
 
@@ -73,6 +79,8 @@ def build_agent_loop_input(
     latest_user_message: str,
     recent_conversation: str,
     tool_observations: str,
+    brief_state_summary: str,
+    research_gaps: str,
 ) -> str:
     return f"""
 Current session target:
@@ -84,6 +92,12 @@ Latest user message:
 
 Recent conversation:
 {recent_conversation or "None yet."}
+
+Persisted brief state:
+{brief_state_summary or "No persisted brief state yet."}
+
+Current research gaps:
+{research_gaps or "No explicit gaps detected yet."}
 
 Tool observations from this turn:
 {tool_observations or "None yet."}

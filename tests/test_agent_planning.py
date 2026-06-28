@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from igma_agent.agent import AgentDecision, ConversationalAgent
+from igma_agent.models import SessionState, utc_now
+from igma_agent.research.models import Claim, CompetitorBriefState
+from igma_agent.storage import SessionStore
+
+
+class DummyClient:
+    pass
+
+
+class RecordingLLMService:
+    def __init__(self, decision: AgentDecision) -> None:
+        self._decision = decision
+        self.last_user_input: str | None = None
+
+    def generate_structured(self, **kwargs: object) -> AgentDecision:
+        self.last_user_input = kwargs["user_input"]  # type: ignore[index]
+        return self._decision
+
+
+class AgentPlanningTests(unittest.TestCase):
+    def test_planner_input_includes_persisted_brief_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session = SessionState(
+                session_id="session-test",
+                competitor="Acme",
+                domain="acme.com",
+                model="gpt-4o-mini",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            store.save_session(session)
+            store.save_brief_state(
+                session.session_id,
+                CompetitorBriefState(
+                    competitor="Acme",
+                    domain="acme.com",
+                    created_at=utc_now(),
+                    updated_at=utc_now(),
+                    latest_completed_at="2026-06-28T00:00:00Z",
+                    research_goals=["Understand Acme pricing"],
+                    focus_areas=["pricing"],
+                    source_summaries=[
+                        {
+                            "source_name": "website",
+                            "collection_status": "success",
+                            "analyzed_at": "2026-06-28T00:00:00Z",
+                            "summary": "Website analysis found 3 claims.",
+                            "claim_count": 3,
+                            "notes": [],
+                        }
+                    ],
+                    claims=[
+                        Claim(
+                            claim_text="Simple pricing for small businesses.",
+                            claim_category="pricing",
+                            source_url="https://acme.com/pricing",
+                            page_type="pricing",
+                            supporting_snippet="Simple pricing for small businesses.",
+                            confidence="high",
+                            theme_tags=["pricing"],
+                        )
+                    ],
+                ),
+            )
+
+            llm_service = RecordingLLMService(
+                AgentDecision(
+                    action="ask_user",
+                    assistant_message="Should I check recent changes next?",
+                )
+            )
+            agent = ConversationalAgent(DummyClient(), store, llm_service=llm_service)  # type: ignore[arg-type]
+
+            agent._plan_next_action(session, "what should we do next?", [])
+
+            self.assertIsNotNone(llm_service.last_user_input)
+            self.assertIn("Persisted brief state:", llm_service.last_user_input)
+            self.assertIn("Source coverage: website=success", llm_service.last_user_input)
+            self.assertIn("Simple pricing for small businesses.", llm_service.last_user_input)
+            self.assertIn("Current research gaps:", llm_service.last_user_input)
+
+    def test_follow_up_question_is_gap_driven_after_website_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session = SessionState(
+                session_id="session-test",
+                competitor="Acme",
+                domain="acme.com",
+                model="gpt-4o-mini",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            store.save_session(session)
+            store.save_brief_state(
+                session.session_id,
+                CompetitorBriefState(
+                    competitor="Acme",
+                    domain="acme.com",
+                    created_at=utc_now(),
+                    updated_at=utc_now(),
+                    latest_completed_at=utc_now(),
+                    source_summaries=[
+                        {
+                            "source_name": "website",
+                            "collection_status": "success",
+                            "analyzed_at": utc_now(),
+                            "summary": "Website analysis found 4 claims.",
+                            "claim_count": 4,
+                            "notes": [],
+                        }
+                    ],
+                ),
+            )
+
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            decision = agent._fallback_decision(session, "what next?", [])
+
+            self.assertEqual(decision.action, "ask_user")
+            self.assertIn("recent launches and announcements", decision.assistant_message)
+            self.assertIn("YouTube and Reddit", decision.assistant_message)
+
+    def test_research_reply_suggests_next_uncovered_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            brief_state = CompetitorBriefState(
+                competitor="Acme",
+                domain="acme.com",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+                latest_completed_at=utc_now(),
+                source_summaries=[
+                    {
+                        "source_name": "website",
+                        "collection_status": "success",
+                        "analyzed_at": utc_now(),
+                        "summary": "Website analysis found 2 claims.",
+                        "claim_count": 2,
+                        "notes": [],
+                    }
+                ],
+            )
+
+            from igma_agent.research.models import AnalyzedSourceResult, ResearchReport, ResearchRequest, ResearchTarget, ResearchToolResult
+
+            result = ResearchToolResult(
+                request=ResearchRequest(
+                    competitor="Acme",
+                    domain="acme.com",
+                    research_goal="Understand Acme positioning",
+                    preferred_sources=["website"],
+                ),
+                report=ResearchReport(
+                    target=ResearchTarget.from_competitor("acme.com"),
+                    created_at=utc_now(),
+                    results=[],
+                ),
+                analyses=[
+                    AnalyzedSourceResult(
+                        source_name="website",
+                        collection_status="success",
+                        analyzed_at=utc_now(),
+                        summary="Website analysis found 2 claims.",
+                    )
+                ],
+                completed_at=utc_now(),
+            )
+
+            reply = agent._format_research_reply(
+                result,
+                json_path="runs/session/research.json",
+                markdown_path="runs/session/research.md",
+                brief_state=brief_state,
+            )
+
+            self.assertIn("Next step:", reply)
+            self.assertIn("recent launches and announcements", reply)
+
+
+if __name__ == "__main__":
+    unittest.main()
