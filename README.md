@@ -1,16 +1,22 @@
 # IGMA-rippling
 
-Baseline conversational CLI shell for the Rippling International Growth Marketing assignment.
+Conversational CLI agent for the Rippling International Growth Marketing assignment.
 
 ## Current scope
 - OpenAI-powered conversational loop
 - Persistent local sessions
 - Resume support from the CLI
-- First research-layer scaffold for multi-source public collection
+- Multi-source public research layer
 - Working website collector for homepage, product, and pricing-style pages
-- Placeholder collectors for ads, social, and press/news
+- Working first-party press/news collector for newsroom, blog, and update surfaces
+- Exportable JSON and Markdown brief artifacts
+- Unit coverage for website and press collection/analyzer flows
 
 ## Architecture
+Current end-to-end system architecture:
+
+![System architecture](./system_architecture.png)
+
 Baseline conversational shell overview:
 
 ![Baseline conversational shell architecture](./conversation_shell.png)
@@ -26,7 +32,7 @@ pip install -e .
 3. Install the Chromium browser used by the website collector:
 
 ```bash
-python -m playwright install chromium
+python3 -m playwright install chromium
 ```
 
 4. Set your environment variables in `.env` or your shell:
@@ -36,63 +42,106 @@ OPENAI_API_KEY=your_key_here
 OPENAI_MODEL=gpt-4.1-mini
 ```
 
-## Run
-Start a new session:
+## User guide
+### Start the agent
+From the repo root:
 
 ```bash
-python -m igma_agent analyze
+PYTHONPATH=src python3 -m igma_agent.cli
 ```
 
-Natural conversational start also works:
+You can also start with an initial message:
 
 ```bash
-python -m igma_agent
-python -m igma_agent.cli
-python -m igma_agent.cli Hello
+PYTHONPATH=src python3 -m igma_agent.cli "Analyze Gusto brand positioning"
 ```
 
 Resume an existing session:
 
 ```bash
-python -m igma_agent resume <session-id>
+PYTHONPATH=src python3 -m igma_agent.cli resume <session-id>
 ```
 
-Direct module invocation also works:
+### What the CLI looks like
+The interactive shell uses:
+- `<status>` for transient runtime updates
+- `<assistant>` for assistant responses
+- `<you>` for user input
 
-```bash
-python -m igma_agent.cli analyze
+### Typical workflow
+1. Start the CLI.
+2. Tell the agent which competitor or domain to analyze.
+3. Add a focus area such as pricing, positioning, recent changes, press, or messaging.
+4. Let the agent ask follow-up questions or trigger live research.
+5. Export the accumulated brief when ready.
+
+Example:
+
+```text
+<you> Analyze Gusto brand positioning
+<assistant> Could you provide the domain for Gusto, or should I look it up?
+<you> gusto.com
 ```
 
 Available in-session commands:
 - `/research <goal>`
+- `/researchTool`
+- `/brief`
+- `/export`
 - `/status`
 - `/help`
 - `/exit`
 
+### What research is live right now
+- `website`: homepage, pricing, and high-signal product pages
+- `press`: first-party newsroom, blog, release note, and update surfaces
+- `social`: placeholder
+- `ads`: placeholder
+
+### Artifacts
+Each session writes artifacts to `runs/<session-id>/`, including:
+- `session.json`
+- `transcript.md`
+- `research-*.json`
+- `research-*.md`
+- `brief_state.json`
+- `brief.json`
+- `brief.md`
+
 ## Project structure
 - `src/igma_agent/cli.py`: CLI entrypoint and interactive loop
-- `src/igma_agent/agent.py`: baseline conversational agent
+- `src/igma_agent/agent.py`: conversational agent and orchestration loop
 - `src/igma_agent/openai_client.py`: OpenAI Responses API wrapper
 - `src/igma_agent/storage.py`: session persistence
 - `src/igma_agent/models.py`: typed session models
 - `src/igma_agent/prompts.py`: system and bootstrap prompts
-- `src/igma_agent/research/`: research-layer models, collector interfaces, and source collectors
-- `src/igma_agent/research_layer.py`: convenience entrypoint for the first collection pass
+- `src/igma_agent/research/`: research-layer models, collectors, analyzers, and briefing logic
 
 ## Research layer
-This step adds the first research subsystem for public-source collection.
+The research subsystem collects public data and routes each source through a matching analyzer.
 
 - `website`: implemented with Playwright; collects the homepage and a few high-signal internal pages such as pricing and product pages
-- `press`: placeholder
+- `press`: implemented as a first-party collector over newsroom, blog, feed, sitemap, and update surfaces
 - `social`: placeholder
 - `ads`: placeholder
 
-The simplest current usage is importing `collect_research()` from `src/igma_agent/research_layer.py` and passing a domain such as `gusto.com`.
+The simplest current usage is through the CLI, but the research tool can also be used programmatically.
 
-The conversational shell can also trigger the current research tool directly:
+Example conversational command:
 
 ```text
 /research pricing and SMB positioning
 ```
 
-That command currently runs a website-focused research pass, saves JSON and Markdown artifacts in the active session directory, and prints a short claim summary back into the conversation. If the session has no competitor yet, tell the assistant which competitor or domain to analyze first.
+That command runs a live research pass, saves JSON and Markdown artifacts in the active session directory, and prints a short structured claim summary back into the conversation.
+
+## Tests
+Run the current collector/analyzer unit suite with:
+
+```bash
+PYTHONPATH=src python3 -m unittest \
+  tests.test_website_collector \
+  tests.test_website_analysis \
+  tests.test_press_collector \
+  tests.test_press_analysis
+```

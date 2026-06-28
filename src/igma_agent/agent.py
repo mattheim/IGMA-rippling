@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,7 @@ from igma_agent.storage import SessionStore
 
 MAX_AGENT_STEPS = 3
 ToolSourceName = Literal["website", "press", "social", "ads"]
+StatusCallback = Callable[[str], None]
 
 
 class AgentDecision(BaseModel):
@@ -45,35 +46,48 @@ class ConversationalAgent:
         self._llm_service = llm_service
         self._research_tool = research_tool
 
-    def ensure_opening(self, session: SessionState) -> str:
+    def ensure_opening(self, session: SessionState, status_callback: StatusCallback | None = None) -> str:
         if session.assistant_opening:
             return session.assistant_opening
 
+        self._emit_status(status_callback, "Preparing the conversation...")
         opening_target = session.competitor or session.domain
         reply = self._client.respond(build_bootstrap_message(opening_target))
         session.add_opening(reply.text, reply.response_id)
         self._store.save_session(session)
         return reply.text
 
-    def reply(self, session: SessionState, user_message: str) -> str:
+    def reply(
+        self,
+        session: SessionState,
+        user_message: str,
+        status_callback: StatusCallback | None = None,
+    ) -> str:
         self._update_session_target(session, user_message)
         if self._looks_like_export_request(user_message):
             try:
-                return self.export_brief(session)
+                return self.export_brief(session, status_callback=status_callback)
             except FileNotFoundError:
                 assistant_reply = "I do not have any accumulated research to export yet. Ask me to analyze a competitor first."
                 session.add_turn(user_message, assistant_reply, None)
                 self._store.save_session(session)
                 return assistant_reply
         tool_observations: list[str] = []
+        self._emit_status(status_callback, "Thinking through your request...")
 
         for _ in range(MAX_AGENT_STEPS):
+            self._emit_status(status_callback, "Considering our options...")
             decision = self._plan_next_action(session, user_message, tool_observations)
             self._apply_decision_target(session, decision)
 
             if decision.action == "run_research":
                 try:
-                    observation = self._execute_research_step(session, decision, fallback_goal=user_message)
+                    observation = self._execute_research_step(
+                        session,
+                        decision,
+                        fallback_goal=user_message,
+                        status_callback=status_callback,
+                    )
                 except RuntimeError as exc:
                     assistant_reply = str(exc)
                     session.add_turn(user_message, assistant_reply, None)
@@ -82,6 +96,7 @@ class ConversationalAgent:
                 tool_observations.append(observation)
                 continue
 
+            self._emit_status(status_callback, "Composing the best response...")
             assistant_reply = decision.assistant_message.strip() or self._fallback_reply(session)
             session.add_turn(user_message, assistant_reply, None)
             self._store.save_session(session)
@@ -96,7 +111,12 @@ class ConversationalAgent:
         self._store.save_session(session)
         return assistant_reply
 
-    def run_research(self, session: SessionState, goal: str = "") -> tuple[str, ResearchToolResult]:
+    def run_research(
+        self,
+        session: SessionState,
+        goal: str = "",
+        status_callback: StatusCallback | None = None,
+    ) -> tuple[str, ResearchToolResult]:
         if self._research_tool is None:
             raise RuntimeError("Research tool is not configured for this agent.")
         self._update_session_target(session, goal)
@@ -104,14 +124,17 @@ class ConversationalAgent:
             session,
             goal or "Understand the competitor's website positioning, pricing, and messaging.",
         )
+        self._emit_status(status_callback, self._research_status_message(request.preferred_sources))
         result = self._research_tool.run(request)
+        self._emit_status(status_callback, "Reviewing the collected evidence...")
         json_path, markdown_path = self._store.save_research_result(session.session_id, result)
         reply = self._format_research_reply(result, json_path=str(json_path), markdown_path=str(markdown_path))
         session.add_turn(f"/research {goal}".strip(), reply, None)
         self._store.save_session(session)
         return reply, result
 
-    def export_brief(self, session: SessionState) -> str:
+    def export_brief(self, session: SessionState, status_callback: StatusCallback | None = None) -> str:
+        self._emit_status(status_callback, "Preparing the brief export...")
         json_path, markdown_path = self._store.export_brief(session.session_id)
         reply = (
             "Brief exported.\n"
@@ -168,7 +191,7 @@ class ConversationalAgent:
 
         if not domain_value:
             raise RuntimeError(
-                f"Research currently needs a domain for website collection. I captured '{competitor_value}', "
+                f"Research currently needs a domain for live collection. I captured '{competitor_value}', "
                 "but not a domain yet. Please provide something like `gusto.com`."
             )
         normalized_goal = goal.strip() or "Understand the competitor's website positioning, pricing, and messaging."
@@ -180,7 +203,7 @@ class ConversationalAgent:
             domain=domain_value,
             research_goal=normalized_goal,
             focus_areas=normalized_focus_areas,
-            preferred_sources=list(preferred_sources or ["website"]),
+            preferred_sources=list(preferred_sources or self._default_sources_for_focus_areas(normalized_focus_areas)),
             questions_to_answer=self._build_questions(normalized_focus_areas),
             depth=depth,
         )
@@ -196,6 +219,13 @@ class ConversationalAgent:
             "startup": "startup messaging",
             "audience": "target audience",
             "compare": "competitive differentiation",
+            "recent": "recent changes",
+            "announcement": "recent changes",
+            "announce": "recent changes",
+            "launch": "recent changes",
+            "news": "recent changes",
+            "product update": "recent changes",
+            "release": "recent changes",
         }
         lowered = goal.lower()
         focus_areas: list[str] = []
@@ -214,7 +244,14 @@ class ConversationalAgent:
             questions.append("Who is the core audience and how is the product positioned?")
         if "messaging" in focus_areas or "startup messaging" in focus_areas:
             questions.append("What messaging themes are repeated across the website?")
+        if "recent changes" in focus_areas:
+            questions.append("What launches, announcements, or product updates appear recently?")
         return questions
+
+    def _default_sources_for_focus_areas(self, focus_areas: list[str]) -> list[ToolSourceName]:
+        if "recent changes" in focus_areas:
+            return ["press"]
+        return ["website"]
 
     def _format_research_reply(
         self,
@@ -235,8 +272,9 @@ class ConversationalAgent:
             if analysis.notes:
                 lines.append(f"Notes: {' | '.join(analysis.notes)}")
             for claim in analysis.claims[:5]:
+                claim_prefix = f"{claim.source_date} - " if claim.source_date else ""
                 lines.append(
-                    f"- [{claim.claim_category} | {claim.confidence}] {claim.claim_text} ({claim.source_url})"
+                    f"- [{claim.claim_category} | {claim.confidence}] {claim_prefix}{claim.claim_text} ({claim.source_url})"
                 )
             lines.append("")
 
@@ -324,6 +362,7 @@ class ConversationalAgent:
         decision: AgentDecision,
         *,
         fallback_goal: str,
+        status_callback: StatusCallback | None = None,
     ) -> str:
         if self._research_tool is None:
             return "Research tool is not configured, so I cannot run live research."
@@ -337,7 +376,9 @@ class ConversationalAgent:
             domain_override=decision.domain,
             competitor_override=decision.competitor,
         )
+        self._emit_status(status_callback, self._research_status_message(request.preferred_sources))
         result = self._research_tool.run(request)
+        self._emit_status(status_callback, "Reviewing the collected evidence...")
         json_path, markdown_path = self._store.save_research_result(session.session_id, result)
         return self._format_research_reply(
             result,
@@ -354,18 +395,38 @@ class ConversationalAgent:
         lowered = user_message.lower()
         if tool_observations:
             return AgentDecision(action="respond", assistant_message=tool_observations[-1])
-        if any(token in lowered for token in ("research", "analyze", "pricing", "positioning", "messaging")):
+        if any(
+            token in lowered
+            for token in (
+                "research",
+                "analyze",
+                "pricing",
+                "positioning",
+                "messaging",
+                "recent",
+                "announcement",
+                "launch",
+                "news",
+                "product update",
+            )
+        ):
             if not session.domain and not self._infer_domain(user_message):
                 return AgentDecision(
                     action="ask_user",
-                    assistant_message="I can run live website research, but I need the company domain first. Please provide something like `gusto.com`.",
+                    assistant_message="I can run live website and press research, but I need the company domain first. Please provide something like `gusto.com`.",
                 )
+            preferred_sources: list[ToolSourceName] = ["website"]
+            if any(
+                token in lowered
+                for token in ("recent", "announcement", "launch", "news", "product update", "release")
+            ):
+                preferred_sources = ["press"]
             return AgentDecision(
                 action="run_research",
                 assistant_message="",
                 research_goal=user_message,
                 focus_areas=self._extract_focus_areas(user_message),
-                preferred_sources=["website"],
+                preferred_sources=preferred_sources,
                 depth="quick",
             )
         return AgentDecision(
@@ -384,3 +445,11 @@ class ConversationalAgent:
             "brief" in lowered
             and any(token in lowered for token in ("generate", "export", "create", "final", "markdown", "json"))
         )
+
+    def _research_status_message(self, sources: list[str]) -> str:
+        source_labels = ", ".join(sources) if sources else "available"
+        return f"Running live {source_labels} research..."
+
+    def _emit_status(self, status_callback: StatusCallback | None, message: str) -> None:
+        if status_callback is not None:
+            status_callback(message)

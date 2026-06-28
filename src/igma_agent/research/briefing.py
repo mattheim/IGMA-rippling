@@ -4,6 +4,8 @@ from collections import Counter
 
 from igma_agent.research.models import Claim, CompetitorBriefState
 
+RECENT_CHANGE_CATEGORIES = {"launch", "announcement", "product_update", "partnership", "event"}
+
 
 def render_markdown_brief(state: CompetitorBriefState) -> str:
     messaging_claims = _claims_by_category(state.claims, {"messaging", "proof_point"})
@@ -83,13 +85,22 @@ def _render_claim_bullets(claims: list[Claim], *, empty_message: str) -> list[st
 
 
 def _render_recent_changes(state: CompetitorBriefState) -> list[str]:
-    if any(summary["source_name"] in {"press", "social", "ads"} for summary in state.source_summaries):
+    recent_claims = [
+        claim for claim in state.claims if claim.claim_category in RECENT_CHANGE_CATEGORIES
+    ]
+    if recent_claims:
+        sorted_claims = sorted(
+            recent_claims,
+            key=lambda claim: (claim.source_date or "", claim.source_url),
+            reverse=True,
+        )
         return [
-            "- Additional non-website source coverage exists; inspect the JSON brief for source-level timestamps and notes.",
+            f"- {_format_source_date(claim.source_date)}{claim.claim_text} ({claim.source_url})"
+            for claim in sorted_claims[:5]
         ]
     return [
         "- No recent-change signal has been collected beyond current website messaging.",
-        "- Press, social, and ads are not yet part of this brief, so campaign or ICP shifts are still unverified.",
+        "- Press/news did not yield article-backed change signals yet, and social/ads are still not live sources.",
     ]
 
 
@@ -126,7 +137,7 @@ def _render_evidence(claims: list[Claim]) -> list[str]:
     lines: list[str] = []
     for claim in claims[:12]:
         lines.append(
-            f"- [{claim.claim_category} | {claim.confidence}] {claim.claim_text} :: {claim.source_url}"
+            f"- [{claim.claim_category} | {claim.confidence}] {_format_source_date(claim.source_date)}{claim.claim_text} :: {claim.source_url}"
         )
     return lines
 
@@ -134,3 +145,7 @@ def _render_evidence(claims: list[Claim]) -> list[str]:
 def _top_theme_tags(claims: list[Claim], *, limit: int) -> list[str]:
     counts = Counter(tag for claim in claims for tag in claim.theme_tags)
     return [tag for tag, _ in counts.most_common(limit)]
+
+
+def _format_source_date(value: str | None) -> str:
+    return f"{value} - " if value else ""
