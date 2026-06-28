@@ -11,7 +11,13 @@ from igma_agent.prompts import (
     build_agent_loop_input,
     build_bootstrap_message,
 )
-from igma_agent.research.models import ResearchDepth, ResearchRequest, ResearchTarget, ResearchToolResult
+from igma_agent.research.models import (
+    CompetitorBriefState,
+    ResearchDepth,
+    ResearchRequest,
+    ResearchTarget,
+    ResearchToolResult,
+)
 from igma_agent.research.tool import ResearchTool
 from igma_agent.openai_client import OpenAIModelClient
 from igma_agent.services import LLMService
@@ -63,6 +69,7 @@ class ConversationalAgent:
         user_message: str,
         status_callback: StatusCallback | None = None,
     ) -> str:
+        self._restore_session_target_from_brief_state(session)
         self._update_session_target(session, user_message)
         if self._looks_like_export_request(user_message):
             try:
@@ -119,6 +126,7 @@ class ConversationalAgent:
     ) -> tuple[str, ResearchToolResult]:
         if self._research_tool is None:
             raise RuntimeError("Research tool is not configured for this agent.")
+        self._restore_session_target_from_brief_state(session)
         self._update_session_target(session, goal)
         request = self._build_research_request(
             session,
@@ -128,7 +136,13 @@ class ConversationalAgent:
         result = self._research_tool.run(request)
         self._emit_status(status_callback, "Reviewing the collected evidence...")
         json_path, markdown_path = self._store.save_research_result(session.session_id, result)
-        reply = self._format_research_reply(result, json_path=str(json_path), markdown_path=str(markdown_path))
+        brief_state = self._store.load_brief_state(session.session_id)
+        reply = self._format_research_reply(
+            result,
+            json_path=str(json_path),
+            markdown_path=str(markdown_path),
+            brief_state=brief_state,
+        )
         session.add_turn(f"/research {goal}".strip(), reply, None)
         self._store.save_session(session)
         return reply, result
@@ -151,6 +165,8 @@ class ConversationalAgent:
         user_message: str,
         tool_observations: list[str],
     ) -> AgentDecision:
+        brief_state = self._store.load_brief_state(session.session_id)
+        self._apply_brief_state_to_session(session, brief_state)
         recent_conversation = self._render_recent_conversation(session)
         tool_observations_text = "\n\n".join(tool_observations)
         planner_input = build_agent_loop_input(
@@ -159,6 +175,8 @@ class ConversationalAgent:
             latest_user_message=user_message,
             recent_conversation=recent_conversation,
             tool_observations=tool_observations_text,
+            brief_state_summary=self._render_brief_state_summary(brief_state),
+            research_gaps=self._render_research_gaps(session, brief_state),
         )
         try:
             return self._llm_service.generate_structured(
@@ -226,6 +244,14 @@ class ConversationalAgent:
             "news": "recent changes",
             "product update": "recent changes",
             "release": "recent changes",
+            "social": "social themes",
+            "youtube": "social themes",
+            "reddit": "public reaction",
+            "engagement": "public reaction",
+            "sentiment": "public reaction",
+            "reaction": "public reaction",
+            "community": "public reaction",
+            "webinar": "social themes",
         }
         lowered = goal.lower()
         focus_areas: list[str] = []
@@ -246,11 +272,17 @@ class ConversationalAgent:
             questions.append("What messaging themes are repeated across the website?")
         if "recent changes" in focus_areas:
             questions.append("What launches, announcements, or product updates appear recently?")
+        if "social themes" in focus_areas:
+            questions.append("What themes are amplified on public channels like YouTube or webinars?")
+        if "public reaction" in focus_areas:
+            questions.append("How do public discussions appear to react to this competitor's positioning?")
         return questions
 
     def _default_sources_for_focus_areas(self, focus_areas: list[str]) -> list[ToolSourceName]:
         if "recent changes" in focus_areas:
             return ["press"]
+        if "social themes" in focus_areas or "public reaction" in focus_areas:
+            return ["social"]
         return ["website"]
 
     def _format_research_reply(
@@ -259,6 +291,7 @@ class ConversationalAgent:
         *,
         json_path: str,
         markdown_path: str,
+        brief_state: CompetitorBriefState | None = None,
     ) -> str:
         lines = [
             f"Research completed for {result.request.competitor}.",
@@ -277,6 +310,14 @@ class ConversationalAgent:
                     f"- [{claim.claim_category} | {claim.confidence}] {claim_prefix}{claim.claim_text} ({claim.source_url})"
                 )
             lines.append("")
+
+        next_step = self._build_collaborative_follow_up(
+            competitor=result.request.competitor,
+            domain=result.request.domain,
+            brief_state=brief_state,
+        )
+        if next_step:
+            lines.append(f"Next step: {next_step}")
 
         return "\n".join(lines).strip()
 
@@ -380,10 +421,12 @@ class ConversationalAgent:
         result = self._research_tool.run(request)
         self._emit_status(status_callback, "Reviewing the collected evidence...")
         json_path, markdown_path = self._store.save_research_result(session.session_id, result)
+        brief_state = self._store.load_brief_state(session.session_id)
         return self._format_research_reply(
             result,
             json_path=str(json_path),
             markdown_path=str(markdown_path),
+            brief_state=brief_state,
         )
 
     def _fallback_decision(
@@ -392,9 +435,16 @@ class ConversationalAgent:
         user_message: str,
         tool_observations: list[str],
     ) -> AgentDecision:
+        brief_state = self._store.load_brief_state(session.session_id)
+        self._apply_brief_state_to_session(session, brief_state)
         lowered = user_message.lower()
         if tool_observations:
             return AgentDecision(action="respond", assistant_message=tool_observations[-1])
+        if not (session.competitor or session.domain):
+            return AgentDecision(
+                action="ask_user",
+                assistant_message="Which competitor or domain do you want analyzed first?",
+            )
         if any(
             token in lowered
             for token in (
@@ -408,12 +458,19 @@ class ConversationalAgent:
                 "launch",
                 "news",
                 "product update",
+                "social",
+                "youtube",
+                "reddit",
+                "engagement",
+                "sentiment",
+                "reaction",
+                "community",
             )
         ):
             if not session.domain and not self._infer_domain(user_message):
                 return AgentDecision(
                     action="ask_user",
-                    assistant_message="I can run live website and press research, but I need the company domain first. Please provide something like `gusto.com`.",
+                    assistant_message="I can run live website, press, and social research, but I need the company domain first. Please provide something like `gusto.com`.",
                 )
             preferred_sources: list[ToolSourceName] = ["website"]
             if any(
@@ -421,6 +478,11 @@ class ConversationalAgent:
                 for token in ("recent", "announcement", "launch", "news", "product update", "release")
             ):
                 preferred_sources = ["press"]
+            elif any(
+                token in lowered
+                for token in ("social", "youtube", "reddit", "engagement", "sentiment", "reaction", "community")
+            ):
+                preferred_sources = ["social"]
             return AgentDecision(
                 action="run_research",
                 assistant_message="",
@@ -429,15 +491,170 @@ class ConversationalAgent:
                 preferred_sources=preferred_sources,
                 depth="quick",
             )
+        if any(
+            token in lowered
+            for token in (
+                "what next",
+                "next step",
+                "where next",
+                "keep going",
+                "go deeper",
+                "dig deeper",
+                "what else",
+                "continue",
+            )
+        ):
+            return AgentDecision(
+                action="ask_user",
+                assistant_message=self._build_collaborative_follow_up(
+                    competitor=session.competitor,
+                    domain=session.domain,
+                    brief_state=brief_state,
+                ),
+            )
         return AgentDecision(
             action="ask_user",
-            assistant_message="Which competitor or domain do you want analyzed, and what should I focus on?",
+            assistant_message=self._build_collaborative_follow_up(
+                competitor=session.competitor,
+                domain=session.domain,
+                brief_state=brief_state,
+            ),
         )
 
     def _fallback_reply(self, session: SessionState) -> str:
         if session.domain or session.competitor:
             return "Tell me what you want to learn about this competitor, and I’ll decide whether to ask a clarifying question or run research."
         return "Which competitor or domain do you want analyzed?"
+
+    def _restore_session_target_from_brief_state(self, session: SessionState) -> None:
+        self._apply_brief_state_to_session(
+            session,
+            self._store.load_brief_state(session.session_id),
+        )
+
+    def _apply_brief_state_to_session(
+        self,
+        session: SessionState,
+        brief_state: CompetitorBriefState | None,
+    ) -> None:
+        if brief_state is None:
+            return
+        if not session.competitor and brief_state.competitor:
+            session.competitor = brief_state.competitor
+        if not session.domain and brief_state.domain:
+            session.domain = brief_state.domain
+
+    def _render_brief_state_summary(self, brief_state: CompetitorBriefState | None) -> str:
+        if brief_state is None:
+            return "No persisted brief state yet."
+
+        coverage = self._latest_source_statuses(brief_state)
+        claims_preview = []
+        for claim in brief_state.claims[:5]:
+            claim_prefix = f"{claim.claim_category}: "
+            if claim.source_date:
+                claim_prefix = f"{claim.claim_category} ({claim.source_date}): "
+            claims_preview.append(f"- {claim_prefix}{claim.claim_text}")
+
+        coverage_text = ", ".join(
+            f"{source}={status}" for source, status in coverage.items()
+        ) or "none"
+
+        lines = [
+            f"Competitor: {brief_state.competitor or 'unknown'}",
+            f"Domain: {brief_state.domain or 'unknown'}",
+            f"Goals explored: {', '.join(brief_state.research_goals) if brief_state.research_goals else 'none yet'}",
+            f"Focus areas covered: {', '.join(brief_state.focus_areas) if brief_state.focus_areas else 'none yet'}",
+            f"Source coverage: {coverage_text}",
+            f"Claim count: {len(brief_state.claims)}",
+            f"Latest completed at: {brief_state.latest_completed_at or 'unknown'}",
+        ]
+        if brief_state.notes:
+            lines.append(f"Known notes: {' | '.join(brief_state.notes[:3])}")
+        if claims_preview:
+            lines.append("Top evidence-backed claims:")
+            lines.extend(claims_preview)
+        return "\n".join(lines)
+
+    def _render_research_gaps(
+        self,
+        session: SessionState,
+        brief_state: CompetitorBriefState | None,
+    ) -> str:
+        return "\n".join(f"- {gap}" for gap in self._identify_research_gaps(session, brief_state))
+
+    def _identify_research_gaps(
+        self,
+        session: SessionState,
+        brief_state: CompetitorBriefState | None,
+    ) -> list[str]:
+        if not (session.competitor or session.domain or brief_state):
+            return ["No competitor or domain has been set yet."]
+
+        if brief_state is None:
+            if not (session.domain or session.competitor):
+                return ["No competitor or domain has been set yet."]
+            if not session.domain:
+                return ["A company domain is still needed for live website, press, and social research."]
+            return [
+                "No research has been collected yet.",
+                "Website positioning and pricing coverage is missing.",
+                "Recent changes and announcement coverage is missing.",
+                "Public social theme and reaction coverage is missing.",
+            ]
+
+        coverage = self._latest_source_statuses(brief_state)
+        gaps: list[str] = []
+        if not (session.domain or brief_state.domain):
+            gaps.append("A company domain is still needed for live website, press, and social research.")
+        if coverage.get("website") != "success":
+            gaps.append("Website positioning and pricing coverage is missing or incomplete.")
+        if coverage.get("press") != "success":
+            gaps.append("Recent changes, launches, and announcement coverage is missing or incomplete.")
+        if coverage.get("social") != "success":
+            gaps.append("Public social themes and public reaction coverage is missing or incomplete.")
+        if not brief_state.claims:
+            gaps.append("No evidence-backed claims have been collected yet.")
+        return gaps or ["Coverage exists across the current live sources. Deeper follow-up can focus on pricing, positioning, recent changes, or public reaction."]
+
+    def _latest_source_statuses(self, brief_state: CompetitorBriefState) -> dict[str, str]:
+        latest_statuses: dict[str, str] = {}
+        for summary in brief_state.source_summaries:
+            source_name = summary.get("source_name")
+            status = summary.get("collection_status")
+            if source_name and status:
+                latest_statuses[source_name] = status
+        return latest_statuses
+
+    def _build_collaborative_follow_up(
+        self,
+        *,
+        competitor: str | None,
+        domain: str | None,
+        brief_state: CompetitorBriefState | None,
+    ) -> str:
+        target = competitor or domain or (brief_state.competitor if brief_state else None) or "this competitor"
+        resolved_domain = domain or (brief_state.domain if brief_state else None)
+
+        if not target or target == "this competitor":
+            return "Which competitor or domain do you want analyzed first?"
+        if not resolved_domain:
+            return f"I can help, but I still need the company domain for {target}. Please provide something like `gusto.com`."
+
+        coverage = self._latest_source_statuses(brief_state) if brief_state else {}
+        has_website = coverage.get("website") == "success"
+        has_press = coverage.get("press") == "success"
+        has_social = coverage.get("social") == "success"
+
+        if not has_website:
+            return f"For {target}, should I start with website positioning and pricing, or is there a narrower area you want first?"
+        if not has_press and not has_social:
+            return f"I have the website baseline for {target}. Should I check recent launches and announcements next, or public reaction on YouTube and Reddit?"
+        if not has_press:
+            return f"I have baseline positioning for {target}. Should I look for recent launches, announcements, and product updates next?"
+        if not has_social:
+            return f"I have the website and recent-change baseline for {target}. Should I check public social themes and reaction next?"
+        return f"We have a baseline brief for {target}. Do you want to dig deeper into pricing, positioning, recent changes, or public reaction?"
 
     def _looks_like_export_request(self, user_message: str) -> bool:
         lowered = user_message.lower()
