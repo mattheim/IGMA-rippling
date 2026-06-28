@@ -253,3 +253,84 @@ class ResearchToolResult:
             "analyses": [analysis.to_dict() for analysis in self.analyses],
             "completed_at": self.completed_at,
         }
+
+
+@dataclass
+class CompetitorBriefState:
+    competitor: str | None
+    domain: str | None
+    created_at: str
+    updated_at: str
+    latest_completed_at: str | None = None
+    research_goals: list[str] = field(default_factory=list)
+    focus_areas: list[str] = field(default_factory=list)
+    source_summaries: list[dict[str, Any]] = field(default_factory=list)
+    claims: list[Claim] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "CompetitorBriefState":
+        return cls(
+            competitor=payload.get("competitor"),
+            domain=payload.get("domain"),
+            created_at=payload["created_at"],
+            updated_at=payload["updated_at"],
+            latest_completed_at=payload.get("latest_completed_at"),
+            research_goals=list(payload.get("research_goals", [])),
+            focus_areas=list(payload.get("focus_areas", [])),
+            source_summaries=list(payload.get("source_summaries", [])),
+            claims=[Claim.from_dict(item) for item in payload.get("claims", [])],
+            notes=list(payload.get("notes", [])),
+        )
+
+    def merge_research_result(self, result: ResearchToolResult) -> None:
+        self.competitor = result.request.competitor or self.competitor
+        self.domain = result.request.domain or self.domain
+        self.updated_at = result.completed_at
+        self.latest_completed_at = result.completed_at
+
+        if result.request.research_goal and result.request.research_goal not in self.research_goals:
+            self.research_goals.append(result.request.research_goal)
+
+        for focus_area in result.request.focus_areas:
+            if focus_area not in self.focus_areas:
+                self.focus_areas.append(focus_area)
+
+        seen_claim_keys = {
+            (claim.claim_text, claim.source_url, claim.claim_category)
+            for claim in self.claims
+        }
+        for analysis in result.analyses:
+            self.source_summaries.append(
+                {
+                    "source_name": analysis.source_name,
+                    "collection_status": analysis.collection_status,
+                    "analyzed_at": analysis.analyzed_at,
+                    "summary": analysis.summary,
+                    "claim_count": len(analysis.claims),
+                    "notes": list(analysis.notes),
+                }
+            )
+            for note in analysis.notes:
+                if note not in self.notes:
+                    self.notes.append(note)
+
+            for claim in analysis.claims:
+                claim_key = (claim.claim_text, claim.source_url, claim.claim_category)
+                if claim_key not in seen_claim_keys:
+                    self.claims.append(claim)
+                    seen_claim_keys.add(claim_key)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "competitor": self.competitor,
+            "domain": self.domain,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "latest_completed_at": self.latest_completed_at,
+            "research_goals": self.research_goals,
+            "focus_areas": self.focus_areas,
+            "source_summaries": self.source_summaries,
+            "claims": [claim.to_dict() for claim in self.claims],
+            "notes": self.notes,
+        }

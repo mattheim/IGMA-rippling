@@ -122,6 +122,15 @@ def run_shell(
             continue
 
         lowered_input = user_input.lower()
+
+        if lowered_input in {"/export", "/brief"}:
+            try:
+                assistant_reply = agent.export_brief(session)
+            except Exception as exc:
+                print(f"assistant> Export failed: {exc}\n")
+                continue
+            print_message("assistant", assistant_reply)
+            continue
         if lowered_input.startswith("/researchtool"):
             research_goal = user_input[len("/researchTool") :].strip()
             try:
@@ -168,6 +177,7 @@ def print_help() -> None:
     print("  Resume with `python -m igma_agent.cli resume <session-id>`")
     print("  /research <goal>  Run a website research pass for the active competitor")
     print("  /researchTool     Alias for /research")
+    print("  /export or /brief Export the accumulated brief as Markdown and JSON")
     print("  /status  Show the current session summary")
     print("  /help    Show available commands")
     print("  /exit    Save and exit the session")
@@ -181,6 +191,7 @@ def print_status(session: SessionState, store: SessionStore) -> None:
     print(f"Turns: {len(session.turns)}")
     print(f"Updated: {session.updated_at}")
     print(f"Transcript: {store.session_dir(session.session_id) / 'transcript.md'}")
+    print(f"Brief state: {store.session_dir(session.session_id) / 'brief_state.json'}")
 
 
 def print_message(role: str, content: str) -> None:
