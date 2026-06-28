@@ -81,7 +81,7 @@ def run_shell(
     print_header(session, config)
 
     try:
-        opening = agent.ensure_opening(session)
+        opening = agent.ensure_opening(session, status_callback=print_agent_status)
     except Exception as exc:
         raise SystemExit(f"Unable to start the conversation: {exc}") from exc
 
@@ -90,15 +90,15 @@ def run_shell(
     if initial_user_message:
         print_message("you", initial_user_message)
         try:
-            assistant_reply = agent.reply(session, initial_user_message)
+            assistant_reply = agent.reply(session, initial_user_message, status_callback=print_agent_status)
         except Exception as exc:
-            print(f"assistant> Request failed: {exc}\n")
+            print(f"<assistant> Request failed: {exc}\n")
             return
         print_message("assistant", assistant_reply)
 
     while True:
         try:
-            user_input = input("you> ").strip()
+            user_input = input("<you> ").strip()
         except EOFError:
             print("\nSession closed.")
             break
@@ -125,18 +125,22 @@ def run_shell(
 
         if lowered_input in {"/export", "/brief"}:
             try:
-                assistant_reply = agent.export_brief(session)
+                assistant_reply = agent.export_brief(session, status_callback=print_agent_status)
             except Exception as exc:
-                print(f"assistant> Export failed: {exc}\n")
+                print(f"<assistant> Export failed: {exc}\n")
                 continue
             print_message("assistant", assistant_reply)
             continue
         if lowered_input.startswith("/researchtool"):
             research_goal = user_input[len("/researchTool") :].strip()
             try:
-                assistant_reply, _ = agent.run_research(session, research_goal)
+                assistant_reply, _ = agent.run_research(
+                    session,
+                    research_goal,
+                    status_callback=print_agent_status,
+                )
             except Exception as exc:
-                print(f"assistant> Research failed: {exc}\n")
+                print(f"<assistant> Research failed: {exc}\n")
                 continue
 
             print_message("assistant", assistant_reply)
@@ -145,18 +149,22 @@ def run_shell(
         if lowered_input.startswith("/research"):
             research_goal = user_input[len("/research") :].strip()
             try:
-                assistant_reply, _ = agent.run_research(session, research_goal)
+                assistant_reply, _ = agent.run_research(
+                    session,
+                    research_goal,
+                    status_callback=print_agent_status,
+                )
             except Exception as exc:
-                print(f"assistant> Research failed: {exc}\n")
+                print(f"<assistant> Research failed: {exc}\n")
                 continue
 
             print_message("assistant", assistant_reply)
             continue
 
         try:
-            assistant_reply = agent.reply(session, user_input)
+            assistant_reply = agent.reply(session, user_input, status_callback=print_agent_status)
         except Exception as exc:
-            print(f"assistant> Request failed: {exc}\n")
+            print(f"<assistant> Request failed: {exc}\n")
             continue
 
         print_message("assistant", assistant_reply)
@@ -199,7 +207,17 @@ def print_message(role: str, content: str) -> None:
         textwrap.fill(line, width=100) if line.strip() else ""
         for line in content.splitlines()
     )
+    if role == "you":
+        print(f"<you> {wrapped}\n")
+        return
+    if role == "assistant":
+        print(f"<assistant> {wrapped}\n")
+        return
     print(f"{role}> {wrapped}\n")
+
+
+def print_agent_status(message: str) -> None:
+    print(f"<status> {message}")
 
 
 def store_path(runs_dir, session_id: str) -> str:

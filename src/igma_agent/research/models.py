@@ -15,6 +15,11 @@ ClaimCategory = Literal[
     "pricing",
     "differentiation",
     "proof_point",
+    "launch",
+    "announcement",
+    "product_update",
+    "partnership",
+    "event",
 ]
 ConfidenceLevel = Literal["low", "medium", "high"]
 
@@ -104,7 +109,7 @@ class ResearchRequest:
                 inferred.append(source_name)
 
         maybe_add("website", ("pricing", "positioning", "homepage", "product", "compare"))
-        maybe_add("press", ("launch", "announcement", "press", "news", "recent"))
+        maybe_add("press", ("launch", "announcement", "press", "news", "recent", "release", "update"))
         maybe_add("social", ("social", "linkedin", "post", "content", "theme"))
         maybe_add("ads", ("ad", "ads", "campaign", "creative", "messaging"))
         return inferred
@@ -133,6 +138,7 @@ class Claim:
     page_type: str
     supporting_snippet: str
     confidence: ConfidenceLevel
+    source_date: str | None = None
     theme_tags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +153,7 @@ class Claim:
             page_type=payload["page_type"],
             supporting_snippet=payload["supporting_snippet"],
             confidence=payload["confidence"],
+            source_date=payload.get("source_date"),
             theme_tags=list(payload.get("theme_tags", [])),
         )
 

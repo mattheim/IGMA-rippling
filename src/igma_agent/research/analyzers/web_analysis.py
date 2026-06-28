@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -9,7 +8,9 @@ from igma_agent.models import utc_now
 from igma_agent.research.models import (
     AnalyzedSourceResult,
     Claim,
+    ClaimCategory,
     CollectedDocument,
+    ConfidenceLevel,
     ResearchRequest,
     ResearchTarget,
     SourceResult,
@@ -20,18 +21,12 @@ from igma_agent.services.llm import LLMService
 
 class ClaimModel(BaseModel):
     claim_text: str
-    claim_category: Literal[
-        "positioning",
-        "messaging",
-        "audience",
-        "pricing",
-        "differentiation",
-        "proof_point",
-    ]
+    claim_category: ClaimCategory
     source_url: str
     page_type: str
     supporting_snippet: str
-    confidence: Literal["low", "medium", "high"]
+    confidence: ConfidenceLevel
+    source_date: str | None = None
     theme_tags: list[str] = Field(default_factory=list)
 
 
@@ -96,6 +91,7 @@ def analyze_website_documents(
                         page_type=claim.page_type,
                         supporting_snippet=claim.supporting_snippet,
                         confidence=claim.confidence,
+                        source_date=claim.source_date,
                         theme_tags=list(claim.theme_tags),
                     )
                     for claim in parsed.claims
@@ -122,6 +118,7 @@ def analyze_website_documents(
                 page_type=document.page_type,
                 supporting_snippet=snippet,
                 confidence=confidence,
+                source_date=document.metadata.get("published_at"),
                 theme_tags=list(theme_tags),
             )
         )
@@ -135,12 +132,13 @@ def analyze_website_documents(
                         f"on this {document.page_type} page."
                     ),
                     claim_category=_infer_category_from_tags(document.page_type, keyword_tags),
-                    source_url=document.final_url,
-                    page_type=document.page_type,
-                    supporting_snippet=snippet,
-                    confidence="medium",
-                    theme_tags=keyword_tags,
-                )
+                        source_url=document.final_url,
+                        page_type=document.page_type,
+                        supporting_snippet=snippet,
+                        confidence="medium",
+                        source_date=document.metadata.get("published_at"),
+                        theme_tags=keyword_tags,
+                    )
             )
 
     return WebsiteAnalysisResult(
@@ -179,7 +177,7 @@ def build_website_claim_extraction_prompt(
             f"Focus areas: {', '.join(request.focus_areas) if request and request.focus_areas else 'general messaging'}",
             "Analyze the provided website documents and extract public marketing claims.",
             "Return a JSON object with `claims` and optional `notes`.",
-            "Each claim must include: claim_text, claim_category, source_url, page_type, supporting_snippet, confidence, theme_tags.",
+            "Each claim must include: claim_text, claim_category, source_url, page_type, supporting_snippet, confidence, source_date, theme_tags.",
             "Allowed claim_category values: positioning, messaging, audience, pricing, differentiation, proof_point.",
             "Allowed confidence values: low, medium, high.",
             "Base claims only on the provided documents.",
