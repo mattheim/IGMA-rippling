@@ -57,6 +57,14 @@ class ConversationalAgent:
 
     def reply(self, session: SessionState, user_message: str) -> str:
         self._update_session_target(session, user_message)
+        if self._looks_like_export_request(user_message):
+            try:
+                return self.export_brief(session)
+            except FileNotFoundError:
+                assistant_reply = "I do not have any accumulated research to export yet. Ask me to analyze a competitor first."
+                session.add_turn(user_message, assistant_reply, None)
+                self._store.save_session(session)
+                return assistant_reply
         tool_observations: list[str] = []
 
         for _ in range(MAX_AGENT_STEPS):
@@ -102,6 +110,17 @@ class ConversationalAgent:
         session.add_turn(f"/research {goal}".strip(), reply, None)
         self._store.save_session(session)
         return reply, result
+
+    def export_brief(self, session: SessionState) -> str:
+        json_path, markdown_path = self._store.export_brief(session.session_id)
+        reply = (
+            "Brief exported.\n"
+            f"Markdown: {markdown_path}\n"
+            f"JSON: {json_path}"
+        )
+        session.add_turn("/export", reply, None)
+        self._store.save_session(session)
+        return reply
 
     def _plan_next_action(
         self,
@@ -358,3 +377,10 @@ class ConversationalAgent:
         if session.domain or session.competitor:
             return "Tell me what you want to learn about this competitor, and I’ll decide whether to ask a clarifying question or run research."
         return "Which competitor or domain do you want analyzed?"
+
+    def _looks_like_export_request(self, user_message: str) -> bool:
+        lowered = user_message.lower()
+        return (
+            "brief" in lowered
+            and any(token in lowered for token in ("generate", "export", "create", "final", "markdown", "json"))
+        )

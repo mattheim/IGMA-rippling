@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 
 from igma_agent.models import SessionState, utc_now
-from igma_agent.research.models import ResearchToolResult
+from igma_agent.research.briefing import render_markdown_brief
+from igma_agent.research.models import CompetitorBriefState, ResearchToolResult
 
 
 class SessionStore:
@@ -60,6 +61,46 @@ class SessionStore:
             encoding="utf-8",
         )
         markdown_path.write_text(self._render_research_summary(result), encoding="utf-8")
+        self.update_brief_state(session_id, result)
+        return json_path, markdown_path
+
+    def load_brief_state(self, session_id: str) -> CompetitorBriefState | None:
+        path = self.session_dir(session_id) / "brief_state.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return CompetitorBriefState.from_dict(payload)
+
+    def update_brief_state(self, session_id: str, result: ResearchToolResult) -> CompetitorBriefState:
+        session_dir = self.session_dir(session_id)
+        session_dir.mkdir(parents=True, exist_ok=True)
+        state = self.load_brief_state(session_id)
+        if state is None:
+            state = CompetitorBriefState(
+                competitor=result.request.competitor,
+                domain=result.request.domain,
+                created_at=result.completed_at,
+                updated_at=result.completed_at,
+            )
+        state.merge_research_result(result)
+        self.save_brief_state(session_id, state)
+        return state
+
+    def save_brief_state(self, session_id: str, state: CompetitorBriefState) -> Path:
+        path = self.session_dir(session_id) / "brief_state.json"
+        path.write_text(json.dumps(state.to_dict(), indent=2), encoding="utf-8")
+        return path
+
+    def export_brief(self, session_id: str) -> tuple[Path, Path]:
+        state = self.load_brief_state(session_id)
+        if state is None:
+            raise FileNotFoundError("No brief state exists yet. Run at least one research step first.")
+
+        session_dir = self.session_dir(session_id)
+        json_path = session_dir / "brief.json"
+        markdown_path = session_dir / "brief.md"
+        json_path.write_text(json.dumps(state.to_dict(), indent=2), encoding="utf-8")
+        markdown_path.write_text(render_markdown_brief(state), encoding="utf-8")
         return json_path, markdown_path
 
     def session_dir(self, session_id: str) -> Path:
