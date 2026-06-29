@@ -193,6 +193,9 @@ class BriefStateTests(unittest.TestCase):
         self.assertIn("evidence_references", payload)
         self.assertIn("blocked_or_limited_sources", payload)
         self.assertIn("synthesis", payload)
+        self.assertIn("relevance_to_rippling", payload["sections"])
+        self.assertTrue(payload["sections"]["relevance_to_rippling"]["strategic_takeaways"])
+        self.assertTrue(payload["sections"]["relevance_to_rippling"]["campaign_angles_to_exploit"])
         self.assertTrue(payload["blocked_or_limited_sources"])
         self.assertTrue(payload["limitations"])
 
@@ -243,7 +246,7 @@ class BriefStateTests(unittest.TestCase):
             self.assertIn("evidence_references", payload)
             self.assertIn("blocked_or_limited_sources", payload)
             self.assertIn("synthesis", payload)
-            self.assertIn("## Positioning Gaps And Opportunities For Rippling", markdown)
+            self.assertIn("## Relevance To Rippling", markdown)
 
 
 if __name__ == "__main__":

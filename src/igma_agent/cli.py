@@ -204,7 +204,7 @@ def print_status(session: SessionState, store: SessionStore) -> None:
 
 def print_message(role: str, content: str) -> None:
     wrapped = "\n".join(
-        textwrap.fill(line, width=100) if line.strip() else ""
+        _wrap_cli_line(line) if line.strip() else ""
         for line in content.splitlines()
     )
     if role == "you":
@@ -222,6 +222,27 @@ def print_agent_status(message: str) -> None:
 
 def store_path(runs_dir, session_id: str) -> str:
     return str(runs_dir / session_id)
+
+
+def _wrap_cli_line(line: str) -> str:
+    stripped = line.lstrip()
+    indent = len(line) - len(stripped)
+    prefix = " " * indent
+
+    if stripped.startswith("- "):
+        return textwrap.fill(
+            stripped,
+            width=100,
+            initial_indent=prefix,
+            subsequent_indent=prefix + "  ",
+        )
+
+    return textwrap.fill(
+        stripped,
+        width=100,
+        initial_indent=prefix,
+        subsequent_indent=prefix,
+    )
 
 
 if __name__ == "__main__":
