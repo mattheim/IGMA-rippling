@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from igma_agent.models import SessionState, utc_now
-from igma_agent.research.briefing import render_markdown_brief
+from igma_agent.research.briefing import build_export_payload, render_markdown_brief
 from igma_agent.research.models import CompetitorBriefState, ResearchToolResult
 from igma_agent.research.synthesis import synthesize_brief_state
 
@@ -90,6 +90,7 @@ class SessionStore:
 
     def save_brief_state(self, session_id: str, state: CompetitorBriefState) -> Path:
         path = self.session_dir(session_id) / "brief_state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state.to_dict(), indent=2), encoding="utf-8")
         return path
 
@@ -97,11 +98,14 @@ class SessionStore:
         state = self.load_brief_state(session_id)
         if state is None:
             raise FileNotFoundError("No brief state exists yet. Run at least one research step first.")
+        if state.synthesis is None:
+            state.synthesis = synthesize_brief_state(state)
+            self.save_brief_state(session_id, state)
 
         session_dir = self.session_dir(session_id)
         json_path = session_dir / "brief.json"
         markdown_path = session_dir / "brief.md"
-        json_path.write_text(json.dumps(state.to_dict(), indent=2), encoding="utf-8")
+        json_path.write_text(json.dumps(build_export_payload(state), indent=2), encoding="utf-8")
         markdown_path.write_text(render_markdown_brief(state), encoding="utf-8")
         return json_path, markdown_path
 
