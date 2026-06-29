@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Iterable
 
 from igma_agent.models import utc_now
 from igma_agent.research.models import (
     AnalyzedSourceResult,
+    Claim,
+    ConfidenceLevel,
     ResearchRequest,
     ResearchTarget,
     SourceResult,
@@ -63,3 +66,51 @@ class AnalyzerRegistry:
         registry.register("social", analyze_social_source)
         registry.register("ads", analyze_ads_source)
         return registry
+
+
+def build_key_findings(claims: list[Claim], *, limit: int = 3) -> list[str]:
+    findings: list[str] = []
+    seen: set[str] = set()
+    for claim in claims:
+        if claim.claim_text in seen:
+            continue
+        seen.add(claim.claim_text)
+        findings.append(claim.claim_text)
+        if len(findings) >= limit:
+            break
+    return findings
+
+
+def infer_overall_confidence(
+    *,
+    collection_status: str,
+    claims: list[Claim],
+    documents: list[str],
+    notes: Iterable[str] = (),
+) -> ConfidenceLevel:
+    if collection_status != "success" or not documents:
+        return "low"
+    if not claims:
+        return "low"
+
+    note_text = " ".join(notes).lower()
+    high_claims = sum(1 for claim in claims if claim.confidence == "high")
+    medium_claims = sum(1 for claim in claims if claim.confidence == "medium")
+
+    if "fallback" in note_text or "low confidence" in note_text:
+        return "medium" if high_claims >= 2 else "low"
+    if high_claims >= 2 or (high_claims >= 1 and len(documents) >= 2):
+        return "high"
+    if medium_claims or high_claims:
+        return "medium"
+    return "low"
+
+
+def summarize_documents_used(source_result: SourceResult, *, limit: int = 5) -> list[str]:
+    documents_used: list[str] = []
+    for document in source_result.documents:
+        if document.final_url not in documents_used:
+            documents_used.append(document.final_url)
+        if len(documents_used) >= limit:
+            break
+    return documents_used

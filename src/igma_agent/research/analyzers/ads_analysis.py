@@ -5,6 +5,11 @@ from collections import Counter
 from pydantic import BaseModel, Field
 
 from igma_agent.models import utc_now
+from igma_agent.research.analyzers.base import (
+    build_key_findings,
+    infer_overall_confidence,
+    summarize_documents_used,
+)
 from igma_agent.research.models import (
     AnalyzedSourceResult,
     Claim,
@@ -140,13 +145,25 @@ def analyze_ads_source(
         request=request,
     )
     platform_counts = Counter(document.metadata.get("platform", "unknown") for document in source_result.documents)
+    combined_notes = [*source_result.notes, *notes]
+    documents_used = summarize_documents_used(source_result)
+    notable_gaps = _build_notable_gaps(source_result, claims, combined_notes, platform_counts=platform_counts)
     return AnalyzedSourceResult(
         source_name=source_result.source_name,
         collection_status=source_result.status,
         analyzed_at=utc_now(),
         summary=_build_summary(claims, platform_counts),
         claims=claims,
-        notes=[*source_result.notes, *notes],
+        key_findings=build_key_findings(claims),
+        notable_gaps=notable_gaps,
+        confidence=infer_overall_confidence(
+            collection_status=source_result.status,
+            claims=claims,
+            documents=documents_used,
+            notes=combined_notes,
+        ),
+        documents_used=documents_used,
+        notes=combined_notes,
         metadata={
             "documents_collected": len(source_result.documents),
             "platform_counts": dict(platform_counts),
@@ -234,3 +251,24 @@ def _build_summary(claims: list[Claim], platform_counts: Counter[str]) -> str:
     lead_category = claims[0].claim_category
     coverage = ", ".join(f"{platform}={count}" for platform, count in sorted(platform_counts.items()))
     return f"Paid ads analysis found {len(claims)} claims led by {lead_category} signals across {coverage}."
+
+
+def _build_notable_gaps(
+    source_result: SourceResult,
+    claims: list[Claim],
+    notes: list[str],
+    *,
+    platform_counts: Counter[str],
+) -> list[str]:
+    gaps: list[str] = []
+    if source_result.status != "success":
+        gaps.append("Paid ads collection did not complete successfully.")
+    if not source_result.documents:
+        gaps.append("No public paid-ad documents were collected.")
+    if not platform_counts:
+        gaps.append("No ad-library platform coverage was captured.")
+    if not claims:
+        gaps.append("No evidence-backed paid-ad claims were extracted.")
+    if any("fallback" in note.lower() for note in notes):
+        gaps.append("Paid-ad claims were produced by deterministic fallback analysis.")
+    return gaps

@@ -45,6 +45,9 @@ class PressAnalysisTests(unittest.TestCase):
         self.assertEqual(len(analysis.claims), 1)
         self.assertEqual(analysis.claims[0].claim_category, "launch")
         self.assertEqual(analysis.claims[0].source_date, "2026-06-10T09:00:00Z")
+        self.assertEqual(analysis.confidence, "medium")
+        self.assertTrue(analysis.key_findings)
+        self.assertTrue(analysis.documents_used)
         self.assertIn("recent-change claims", analysis.summary)
 
     def test_brief_recent_changes_uses_press_claims(self) -> None:

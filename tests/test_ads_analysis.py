@@ -51,6 +51,8 @@ class AdsAnalysisTests(unittest.TestCase):
 
         self.assertEqual(len(analysis.claims), 1)
         self.assertIn(analysis.claims[0].claim_category, {"messaging", "audience", "pricing"})
+        self.assertEqual(analysis.confidence, "medium")
+        self.assertTrue(analysis.key_findings)
         self.assertIn("paid creative", analysis.claims[0].claim_text)
         self.assertIn("demo-cta", analysis.claims[0].theme_tags)
 
