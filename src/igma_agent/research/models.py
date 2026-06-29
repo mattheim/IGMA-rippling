@@ -355,6 +355,7 @@ class CompetitorBriefState:
                     "analyzed_at": analysis.analyzed_at,
                     "summary": analysis.summary,
                     "claim_count": len(analysis.claims),
+                    "coverage_level": analysis.metadata.get("coverage_level"),
                     "key_findings": list(analysis.key_findings),
                     "notable_gaps": list(analysis.notable_gaps),
                     "confidence": analysis.confidence,

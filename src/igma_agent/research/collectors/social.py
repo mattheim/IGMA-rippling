@@ -199,6 +199,9 @@ class SocialCollector(SourceCollector):
         status = "success" if documents else "empty"
         if status == "empty":
             notes.append("No public social or public-reaction sources were collected.")
+        coverage_level, coverage_reason = self._assess_coverage(documents)
+        if status == "success" and coverage_level == "limited":
+            notes.append(f"Social coverage is limited: {coverage_reason}")
 
         return SourceResult(
             source_name=self.source_name,
@@ -209,6 +212,8 @@ class SocialCollector(SourceCollector):
             metadata={
                 "target_domain": target.domain,
                 "documents_collected": min(len(documents), page_limit),
+                "coverage_level": coverage_level,
+                "coverage_reason": coverage_reason,
             },
         )
 
@@ -304,6 +309,34 @@ class SocialCollector(SourceCollector):
             if len(documents) >= limit:
                 break
         return documents
+
+    def _assess_coverage(self, documents: list[CollectedDocument]) -> tuple[str, str]:
+        if not documents:
+            return "none", "No social or public-reaction documents were collected."
+
+        owned_documents = [
+            document
+            for document in documents
+            if document.metadata.get("signal_type") == "owned_social"
+        ]
+        high_signal_owned = [
+            document
+            for document in owned_documents
+            if document.page_type in {"social-video", "event-page"}
+        ]
+        reaction_documents = [
+            document
+            for document in documents
+            if document.metadata.get("signal_type") == "public_reaction"
+        ]
+
+        if high_signal_owned:
+            return "strong", "Owned social content was collected from a public competitor channel."
+        if owned_documents:
+            return "limited", "Only profile-level owned social coverage was collected."
+        if reaction_documents:
+            return "limited", "Only public-reaction coverage was collected without competitor-owned channel evidence."
+        return "limited", "Social documents were collected, but they are weak for owned-channel analysis."
 
     def _collect_event_page(
         self,

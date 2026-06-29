@@ -271,6 +271,9 @@ class PressCollector(SourceCollector):
         status = "success" if documents else "empty"
         if status == "empty":
             notes.append("No first-party press/news surfaces were discovered on the target domain.")
+        coverage_level, coverage_reason = self._assess_coverage(documents)
+        if status == "success" and coverage_level == "limited":
+            notes.append(f"Press coverage is limited: {coverage_reason}")
 
         return SourceResult(
             source_name=self.source_name,
@@ -282,6 +285,8 @@ class PressCollector(SourceCollector):
                 "target_domain": target.domain,
                 "pages_collected": len(documents),
                 "provider": "first_party",
+                "coverage_level": coverage_level,
+                "coverage_reason": coverage_reason,
             },
         )
 
@@ -314,6 +319,17 @@ class PressCollector(SourceCollector):
             article_candidates,
             surface_candidates,
         )
+
+    def _assess_coverage(self, documents: list[CollectedDocument]) -> tuple[str, str]:
+        if not documents:
+            return "none", "No press/news documents were collected."
+
+        article_documents = [document for document in documents if document.page_type != "press-index"]
+        if not article_documents:
+            return "limited", "Only index-level press/news pages were collected."
+        if any(document.metadata.get("published_at") for document in article_documents):
+            return "strong", "At least one press/news article includes a timestamped recency signal."
+        return "limited", "Article pages were collected without a clear published timestamp."
 
     def _collect_from_sitemap(
         self,

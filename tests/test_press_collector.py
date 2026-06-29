@@ -113,6 +113,39 @@ class PressCollectorTests(unittest.TestCase):
             any("No first-party press/news surfaces were discovered" in note for note in result.notes)
         )
 
+    def test_marks_press_without_timestamp_as_limited(self) -> None:
+        collector = FakePressCollector(
+            {
+                "https://acme.com/newsroom": FetchResult(
+                    url="https://acme.com/newsroom",
+                    final_url="https://acme.com/newsroom",
+                    content_type="text/html",
+                    text="""
+                    <html><head><title>Acme Newsroom</title></head>
+                    <body><a href="/news/acme-update">Update</a></body></html>
+                    """,
+                ),
+                "https://acme.com/news/acme-update": FetchResult(
+                    url="https://acme.com/news/acme-update",
+                    final_url="https://acme.com/news/acme-update",
+                    content_type="text/html",
+                    text="""
+                    <html><head><title>Acme Update</title></head>
+                    <body><article>Acme updated its onboarding workflow.</article></body></html>
+                    """,
+                ),
+            }
+        )
+
+        result = collector.collect(
+            target=ResearchTarget.from_competitor("acme.com"),
+            request=ResearchRequest(competitor="Acme", domain="acme.com", preferred_sources=["press"], depth="quick"),
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.metadata["coverage_level"], "limited")
+        self.assertTrue(any("Press coverage is limited" in note for note in result.notes))
+
 
 if __name__ == "__main__":
     unittest.main()

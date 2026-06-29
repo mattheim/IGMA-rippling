@@ -754,8 +754,12 @@ class ConversationalAgent:
         for summary in brief_state.source_summaries:
             source_name = summary.get("source_name")
             status = summary.get("collection_status")
+            coverage_level = summary.get("coverage_level")
             if source_name and status:
-                latest_statuses[source_name] = status
+                if status == "success" and coverage_level == "limited":
+                    latest_statuses[source_name] = "limited"
+                else:
+                    latest_statuses[source_name] = status
         return latest_statuses
 
     def _render_source_findings(self, brief_state: CompetitorBriefState) -> list[str]:
@@ -763,10 +767,11 @@ class ConversationalAgent:
         for summary in brief_state.source_summaries[-4:]:
             source_name = summary.get("source_name", "unknown")
             confidence = summary.get("confidence", "unknown")
+            coverage_level = summary.get("coverage_level", "unknown")
             key_findings = summary.get("key_findings") or []
             notable_gaps = summary.get("notable_gaps") or []
             summary_text = summary.get("summary", "")
-            finding_line = f"- {source_name} [{confidence}]: {summary_text}"
+            finding_line = f"- {source_name} [{confidence}, coverage={coverage_level}]: {summary_text}"
             if key_findings:
                 finding_line += f" Findings: {' | '.join(key_findings[:2])}."
             if notable_gaps:
@@ -818,6 +823,8 @@ class ConversationalAgent:
                 issues.append(f"{analysis.source_name.title()} returned an error during collection.")
             elif analysis.collection_status == "empty":
                 issues.append(f"{analysis.source_name.title()} did not return useful public documents for this request.")
+            elif analysis.metadata.get("coverage_level") == "limited":
+                issues.append(f"{analysis.source_name.title()} returned limited coverage and should be treated as thin evidence.")
             elif not analysis.claims:
                 issues.append(f"{analysis.source_name.title()} ran but returned thin evidence for this request.")
         return issues

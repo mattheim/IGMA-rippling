@@ -187,6 +187,8 @@ def analyze_press_source(
         metadata={
             "documents_collected": len(source_result.documents),
             "articles_analyzed": articles_analyzed,
+            "coverage_level": source_result.metadata.get("coverage_level"),
+            "coverage_reason": source_result.metadata.get("coverage_reason"),
         },
     )
 

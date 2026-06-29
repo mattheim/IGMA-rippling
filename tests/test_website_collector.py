@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from igma_agent.research.collectors.website import WebsiteCollector
-from igma_agent.research.models import ResearchRequest, ResearchTarget
+from igma_agent.research.models import CollectedDocument, ResearchRequest, ResearchTarget
 
 
 class WebsiteCollectorTests(unittest.TestCase):
@@ -85,6 +85,50 @@ class WebsiteCollectorTests(unittest.TestCase):
         self.assertEqual(self.collector._page_limit(None), 5)
         self.assertEqual(self.collector._page_limit(ResearchRequest(competitor="Acme", depth="quick")), 3)
         self.assertEqual(self.collector._page_limit(ResearchRequest(competitor="Acme", depth="deep")), 7)
+
+    def test_assess_coverage_marks_homepage_only_as_limited(self) -> None:
+        coverage_level, reason = self.collector._assess_coverage(
+            [
+                CollectedDocument(
+                    url="https://acme.com/",
+                    final_url="https://acme.com/",
+                    title="Acme",
+                    fetched_at="2026-06-29T00:00:00Z",
+                    page_type="homepage",
+                    content_text="Acme homepage",
+                )
+            ],
+            request=ResearchRequest(competitor="Acme", domain="acme.com", focus_areas=["positioning"]),
+        )
+
+        self.assertEqual(coverage_level, "limited")
+        self.assertIn("Only the homepage", reason)
+
+    def test_assess_coverage_marks_homepage_plus_pricing_as_strong(self) -> None:
+        coverage_level, reason = self.collector._assess_coverage(
+            [
+                CollectedDocument(
+                    url="https://acme.com/",
+                    final_url="https://acme.com/",
+                    title="Acme",
+                    fetched_at="2026-06-29T00:00:00Z",
+                    page_type="homepage",
+                    content_text="Acme homepage",
+                ),
+                CollectedDocument(
+                    url="https://acme.com/pricing",
+                    final_url="https://acme.com/pricing",
+                    title="Pricing",
+                    fetched_at="2026-06-29T00:00:00Z",
+                    page_type="pricing",
+                    content_text="Acme pricing",
+                ),
+            ],
+            request=ResearchRequest(competitor="Acme", domain="acme.com", focus_areas=["pricing"]),
+        )
+
+        self.assertEqual(coverage_level, "strong")
+        self.assertIn("supported by product, pricing", reason)
 
 
 if __name__ == "__main__":

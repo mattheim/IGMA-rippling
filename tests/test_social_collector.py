@@ -128,6 +128,52 @@ class SocialCollectorTests(unittest.TestCase):
         self.assertEqual(result.status, "empty")
         self.assertTrue(any("No public social or public-reaction sources were collected" in note for note in result.notes))
 
+    def test_marks_public_reaction_only_as_limited(self) -> None:
+        collector = FakeSocialCollector(
+            {
+                "https://acme.com": FetchResult(
+                    url="https://acme.com",
+                    final_url="https://acme.com",
+                    content_type="text/html",
+                    text="<html><head><title>Acme</title></head><body>No owned social links here.</body></html>",
+                ),
+                "https://www.reddit.com/search.json?q=acme.com&sort=new&limit=5": FetchResult(
+                    url="https://www.reddit.com/search.json?q=acme.com&sort=new&limit=5",
+                    final_url="https://www.reddit.com/search.json?q=acme.com&sort=new&limit=5",
+                    content_type="application/json",
+                    text="""
+                    {
+                      "data": {
+                        "children": [
+                          {
+                            "data": {
+                              "title": "Acme feels expensive",
+                              "selftext": "Pricing feels high.",
+                              "permalink": "/r/SaaS/comments/abc/acme_feels_expensive/",
+                              "created_utc": 1781950000,
+                              "author": "buyer1",
+                              "subreddit": "SaaS",
+                              "score": 15,
+                              "num_comments": 8
+                            }
+                          }
+                        ]
+                      }
+                    }
+                    """,
+                ),
+            }
+        )
+
+        result = collector.collect(
+            target=ResearchTarget.from_competitor("acme.com"),
+            request=ResearchRequest(competitor="Acme", domain="acme.com", preferred_sources=["social"], depth="standard"),
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.metadata["coverage_level"], "limited")
+        self.assertTrue(any("Social coverage is limited" in note for note in result.notes))
+
 
 if __name__ == "__main__":
     unittest.main()

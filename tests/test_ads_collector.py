@@ -119,6 +119,32 @@ class AdsCollectorTests(unittest.TestCase):
         self.assertEqual(result.status, "empty")
         self.assertTrue(any("No public paid-ad documents were collected" in note for note in result.notes))
 
+    def test_marks_search_shell_only_results_as_limited(self) -> None:
+        collector = FakeAdsCollector(
+            {
+                "https://adstransparency.google.com/?region=US&searchTerm=acme.com": FetchResult(
+                    url="https://adstransparency.google.com/?region=US&searchTerm=acme.com",
+                    final_url="https://adstransparency.google.com/?region=US&searchTerm=acme.com",
+                    content_type="text/html",
+                    text="""
+                    <html><head><title>Google Ads</title></head><body>
+                      Sponsored results for Acme payroll software. Learn more about payroll and HR tools.
+                    </body></html>
+                    """,
+                )
+            }
+        )
+
+        result = collector.collect(
+            target=ResearchTarget.from_competitor("acme.com"),
+            request=ResearchRequest(competitor="Acme", domain="acme.com", preferred_sources=["ads"], depth="quick"),
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.metadata["coverage_level"], "limited")
+        self.assertEqual(result.documents[0].metadata["collection_method"], "heuristic_text_shell")
+        self.assertTrue(any("Ads coverage is limited" in note for note in result.notes))
+
 
 if __name__ == "__main__":
     unittest.main()

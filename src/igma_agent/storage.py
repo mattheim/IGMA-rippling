@@ -173,6 +173,7 @@ class SessionStore:
                     f"## {analysis.source_name.title()}",
                     "",
                     f"- Collection status: {analysis.collection_status}",
+                    f"- Coverage level: {analysis.metadata.get('coverage_level', 'unknown')}",
                     f"- Confidence: {analysis.confidence}",
                     f"- Summary: {analysis.summary}",
                 ]

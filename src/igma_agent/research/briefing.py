@@ -128,7 +128,8 @@ def _render_source_snapshot(state: CompetitorBriefState) -> list[str]:
         source_name = summary.get("source_name", "unknown")
         status = summary.get("collection_status", "unknown")
         confidence = summary.get("confidence", "unknown")
-        lines.append(f"- {source_name}: status={status}, confidence={confidence}")
+        coverage_level = summary.get("coverage_level", "unknown")
+        lines.append(f"- {source_name}: status={status}, coverage={coverage_level}, confidence={confidence}")
     return lines
 
 
