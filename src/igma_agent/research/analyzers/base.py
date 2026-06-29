@@ -52,6 +52,7 @@ class AnalyzerRegistry:
 
     @classmethod
     def with_defaults(cls) -> "AnalyzerRegistry":
+        from igma_agent.research.analyzers.ads_analysis import analyze_ads_source
         from igma_agent.research.analyzers.press_analysis import analyze_press_source
         from igma_agent.research.analyzers.social_analysis import analyze_social_source
         from igma_agent.research.analyzers.web_analysis import analyze_website_source
@@ -60,4 +61,5 @@ class AnalyzerRegistry:
         registry.register("website", analyze_website_source)
         registry.register("press", analyze_press_source)
         registry.register("social", analyze_social_source)
+        registry.register("ads", analyze_ads_source)
         return registry
