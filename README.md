@@ -13,13 +13,6 @@ Conversational CLI agent for the Rippling International Growth Marketing assignm
 - Unit coverage for website and press collection/analyzer flows
 
 ## Architecture
-Current end-to-end system architecture:
-
-![System architecture](./system_architecture.png)
-
-Baseline conversational shell overview:
-
-![Baseline conversational shell architecture](./conversation_shell.png)
 
 ## Setup
 1. Create a virtual environment.
