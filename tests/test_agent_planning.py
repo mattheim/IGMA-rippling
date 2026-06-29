@@ -87,6 +87,61 @@ class AgentPlanningTests(unittest.TestCase):
             self.assertIn("Simple pricing for small businesses.", llm_service.last_user_input)
             self.assertIn("Current research gaps:", llm_service.last_user_input)
 
+    def test_broad_positioning_request_triggers_clarification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session = SessionState(
+                session_id="session-test",
+                competitor="Acme",
+                domain="acme.com",
+                model="gpt-4o-mini",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            decision = agent._fallback_decision(session, "Analyze Acme positioning", [])
+
+            self.assertEqual(decision.action, "ask_user")
+            self.assertIn("stated website positioning", decision.assistant_message)
+            self.assertIn("recent positioning shift", decision.assistant_message)
+
+    def test_recent_changes_request_uses_batched_baseline_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session = SessionState(
+                session_id="session-test",
+                competitor="Acme",
+                domain="acme.com",
+                model="gpt-4o-mini",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            decision = agent._fallback_decision(session, "What changed recently at Acme?", [])
+
+            self.assertEqual(decision.action, "run_research")
+            self.assertEqual(decision.preferred_sources, ["press", "website", "social"])
+
+    def test_specific_positioning_request_uses_broader_marketing_source_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session = SessionState(
+                session_id="session-test",
+                competitor="Acme",
+                domain="acme.com",
+                model="gpt-4o-mini",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            decision = agent._fallback_decision(session, "Analyze Acme SMB positioning", [])
+
+            self.assertEqual(decision.action, "run_research")
+            self.assertEqual(decision.preferred_sources, ["website", "press", "social"])
+
     def test_follow_up_question_is_gap_driven_after_website_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = SessionStore(Path(tmp_dir))
@@ -127,6 +182,54 @@ class AgentPlanningTests(unittest.TestCase):
             self.assertEqual(decision.action, "ask_user")
             self.assertIn("recent launches and announcements", decision.assistant_message)
             self.assertIn("paid-ad messaging and CTAs", decision.assistant_message)
+
+    def test_research_reply_calls_out_blocked_source_and_redirects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            from igma_agent.research.models import AnalyzedSourceResult, ResearchReport, ResearchRequest, ResearchTarget, ResearchToolResult
+
+            result = ResearchToolResult(
+                request=ResearchRequest(
+                    competitor="Acme",
+                    domain="acme.com",
+                    research_goal="Understand recent changes at Acme",
+                    preferred_sources=["press", "website"],
+                ),
+                report=ResearchReport(
+                    target=ResearchTarget.from_competitor("acme.com"),
+                    created_at=utc_now(),
+                    results=[],
+                ),
+                analyses=[
+                    AnalyzedSourceResult(
+                        source_name="press",
+                        collection_status="blocked",
+                        analyzed_at=utc_now(),
+                        summary="Press/news analysis returned no recent-change claims.",
+                    ),
+                    AnalyzedSourceResult(
+                        source_name="website",
+                        collection_status="success",
+                        analyzed_at=utc_now(),
+                        summary="Website analysis found 2 claims.",
+                        claims=[],
+                    ),
+                ],
+                completed_at=utc_now(),
+            )
+
+            reply = agent._format_research_reply(
+                result,
+                json_path="runs/session/research.json",
+                markdown_path="runs/session/research.md",
+                brief_state=None,
+            )
+
+            self.assertIn("Source limitations:", reply)
+            self.assertIn("Press was blocked from this environment.", reply)
+            self.assertIn("continue with the stronger sources", reply)
 
     def test_research_reply_suggests_next_uncovered_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -184,7 +287,7 @@ class AgentPlanningTests(unittest.TestCase):
             )
 
             self.assertIn("Next step:", reply)
-            self.assertIn("recent launches and announcements", reply)
+            self.assertIn("continue with the stronger sources", reply)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from igma_agent.storage import SessionStore
 MAX_AGENT_STEPS = 3
 ToolSourceName = Literal["website", "press", "social", "ads"]
 StatusCallback = Callable[[str], None]
+BROAD_FOCUS_TERMS = {"positioning", "messaging", "strategy", "audience", "brand"}
 
 
 class AgentDecision(BaseModel):
@@ -272,13 +273,13 @@ class ConversationalAgent:
     def _build_questions(self, focus_areas: list[str]) -> list[str]:
         questions = []
         if "pricing" in focus_areas:
-            questions.append("What pricing language and offers are emphasized?")
+            questions.append("How is pricing framed in the competitor's public marketing, and what offers or packages are emphasized?")
         if "positioning" in focus_areas or "SMB positioning" in focus_areas:
-            questions.append("Who is the core audience and how is the product positioned?")
+            questions.append("Who is the core audience and how is the company positioning itself across public channels?")
         if "messaging" in focus_areas or "startup messaging" in focus_areas:
-            questions.append("What messaging themes are repeated across the website?")
+            questions.append("What messaging themes are repeated across the competitor's public marketing channels?")
         if "recent changes" in focus_areas:
-            questions.append("What launches, announcements, or product updates appear recently?")
+            questions.append("What launches, announcements, or new public emphases appear recently?")
         if "paid ads" in focus_areas:
             questions.append("What messaging angles, CTAs, and offer language appear in public paid ads?")
         if "social themes" in focus_areas:
@@ -288,13 +289,25 @@ class ConversationalAgent:
         return questions
 
     def _default_sources_for_focus_areas(self, focus_areas: list[str]) -> list[ToolSourceName]:
-        if "recent changes" in focus_areas:
-            return ["press"]
-        if "paid ads" in focus_areas:
-            return ["ads"]
-        if "social themes" in focus_areas or "public reaction" in focus_areas:
-            return ["social"]
-        return ["website"]
+        source_bundles = {
+            "pricing": ["website", "press"],
+            "positioning": ["website", "press", "social"],
+            "SMB positioning": ["website", "press", "social"],
+            "messaging": ["website", "social", "press"],
+            "startup messaging": ["website", "social", "press"],
+            "target audience": ["website", "social", "press"],
+            "competitive differentiation": ["website", "press", "social"],
+            "recent changes": ["press", "website", "social"],
+            "paid ads": ["ads"],
+            "social themes": ["social", "website", "press"],
+            "public reaction": ["social", "website", "press"],
+        }
+        ordered_sources: list[ToolSourceName] = []
+        for focus_area in focus_areas:
+            for source_name in source_bundles.get(focus_area, []):
+                if source_name not in ordered_sources:
+                    ordered_sources.append(source_name)
+        return ordered_sources or ["website", "press"]
 
     def _format_research_reply(
         self,
@@ -322,11 +335,13 @@ class ConversationalAgent:
                 )
             lines.append("")
 
-        next_step = self._build_collaborative_follow_up(
-            competitor=result.request.competitor,
-            domain=result.request.domain,
-            brief_state=brief_state,
-        )
+        source_issues = self._summarize_source_issues(result)
+        if source_issues:
+            lines.append("Source limitations:")
+            lines.extend(f"- {issue}" for issue in source_issues)
+            lines.append("")
+
+        next_step = self._build_post_research_follow_up(result, brief_state=brief_state)
         if next_step:
             lines.append(f"Next step: {next_step}")
 
@@ -456,6 +471,11 @@ class ConversationalAgent:
                 action="ask_user",
                 assistant_message="Which competitor or domain do you want analyzed first?",
             )
+        if self._needs_clarification(user_message):
+            return AgentDecision(
+                action="ask_user",
+                assistant_message=self._build_clarifying_question(session, user_message),
+            )
         if any(
             token in lowered
             for token in (
@@ -495,7 +515,7 @@ class ConversationalAgent:
                 token in lowered
                 for token in ("recent", "announcement", "launch", "news", "product update", "release")
             ):
-                preferred_sources = ["press"]
+                preferred_sources = ["press", "website", "social"]
             elif any(token in lowered for token in ("ads", "paid", "campaign", "creative", "cta", "ad library", "transparency")):
                 preferred_sources = ["ads"]
             elif any(
@@ -503,6 +523,12 @@ class ConversationalAgent:
                 for token in ("social", "youtube", "reddit", "engagement", "sentiment", "reaction", "community")
             ):
                 preferred_sources = ["social"]
+            else:
+                preferred_sources = self._default_sources_for_focus_areas(
+                    self._extract_focus_areas(user_message)
+                )
+            if preferred_sources == ["social"]:
+                preferred_sources = ["social", "website"]
             return AgentDecision(
                 action="run_research",
                 assistant_message="",
@@ -551,6 +577,52 @@ class ConversationalAgent:
             session,
             self._store.load_brief_state(session.session_id),
         )
+
+    def _needs_clarification(self, user_message: str) -> bool:
+        lowered = user_message.lower()
+        if not any(term in lowered for term in BROAD_FOCUS_TERMS):
+            return False
+        if "positioning" in lowered and not any(
+            token in lowered
+            for token in ("product", "brand", "smb", "small business", "enterprise", "startup", "mid-market")
+        ):
+            return True
+        if "messaging" in lowered and not any(
+            token in lowered
+            for token in ("pricing", "ads", "paid", "social", "customer", "homepage", "campaign", "product", "brand")
+        ):
+            return True
+        if "audience" in lowered and not any(
+            token in lowered
+            for token in ("smb", "small business", "enterprise", "startup", "hr", "finance", "it", "buyer")
+        ):
+            return True
+        if "strategy" in lowered or ("brand" in lowered and "positioning" not in lowered):
+            return True
+        return False
+
+    def _build_clarifying_question(self, session: SessionState, user_message: str) -> str:
+        lowered = user_message.lower()
+        target = session.competitor or session.domain or "this competitor"
+        domain_prompt = ""
+        if not session.domain:
+            domain_prompt = " If you want live research after that, please include the company domain too."
+        if "positioning" in lowered:
+            return (
+                f"For {target}, should I focus on stated website positioning, broader public messaging themes, or signs of a recent positioning shift?"
+                f"{domain_prompt}"
+            )
+        if "messaging" in lowered:
+            return (
+                f"For {target}, do you want website messaging, broader public channel messaging, or how the messaging may be shifting recently?"
+                f"{domain_prompt}"
+            )
+        if "audience" in lowered:
+            return (
+                f"For {target}, which audience should I focus on: SMB, enterprise, startups, or a specific buyer like HR or finance?"
+                f"{domain_prompt}"
+            )
+        return f"What specific angle should I focus on for {target}?{domain_prompt}"
 
     def _apply_brief_state_to_session(
         self,
@@ -681,6 +753,44 @@ class ConversationalAgent:
         if not has_social:
             return f"I have website, recent-change, and paid-ad coverage for {target}. Should I check public social themes and reaction next?"
         return f"We have a baseline brief for {target}. Do you want to dig deeper into pricing, positioning, recent changes, paid ads, or public reaction?"
+
+    def _summarize_source_issues(self, result: ResearchToolResult) -> list[str]:
+        issues: list[str] = []
+        for analysis in result.analyses:
+            if analysis.collection_status == "blocked":
+                issues.append(f"{analysis.source_name.title()} was blocked from this environment.")
+            elif analysis.collection_status == "unavailable":
+                issues.append(f"{analysis.source_name.title()} was unavailable for this run.")
+            elif analysis.collection_status == "error":
+                issues.append(f"{analysis.source_name.title()} returned an error during collection.")
+            elif analysis.collection_status == "empty":
+                issues.append(f"{analysis.source_name.title()} did not return useful public documents for this request.")
+            elif not analysis.claims:
+                issues.append(f"{analysis.source_name.title()} ran but returned thin evidence for this request.")
+        return issues
+
+    def _build_post_research_follow_up(
+        self,
+        result: ResearchToolResult,
+        *,
+        brief_state: CompetitorBriefState | None,
+    ) -> str:
+        blocked_or_thin = self._summarize_source_issues(result)
+        if blocked_or_thin:
+            source_names = ", ".join(
+                analysis.source_name
+                for analysis in result.analyses
+                if analysis.collection_status in {"blocked", "unavailable", "error", "empty"} or not analysis.claims
+            )
+            return (
+                f"I hit some limits with {source_names}. Should I continue with the stronger sources I already have, "
+                "or do you want to redirect the research angle?"
+            )
+        return self._build_collaborative_follow_up(
+            competitor=result.request.competitor,
+            domain=result.request.domain,
+            brief_state=brief_state,
+        )
 
     def _looks_like_export_request(self, user_message: str) -> bool:
         lowered = user_message.lower()

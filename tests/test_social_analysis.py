@@ -101,7 +101,7 @@ class SocialAnalysisTests(unittest.TestCase):
             decision = agent._fallback_decision(session, "How are people reacting to Acme on Reddit?", [])
 
             self.assertEqual(decision.action, "run_research")
-            self.assertEqual(decision.preferred_sources, ["social"])
+            self.assertEqual(decision.preferred_sources, ["social", "website"])
 
 
 if __name__ == "__main__":
