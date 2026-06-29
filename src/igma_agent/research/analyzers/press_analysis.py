@@ -5,6 +5,11 @@ from collections import Counter
 from pydantic import BaseModel, Field
 
 from igma_agent.models import utc_now
+from igma_agent.research.analyzers.base import (
+    build_key_findings,
+    infer_overall_confidence,
+    summarize_documents_used,
+)
 from igma_agent.research.models import (
     AnalyzedSourceResult,
     Claim,
@@ -160,13 +165,25 @@ def analyze_press_source(
         request=request,
     )
     articles_analyzed = len([document for document in source_result.documents if document.page_type != "press-index"])
+    combined_notes = [*source_result.notes, *notes]
+    documents_used = summarize_documents_used(source_result)
+    notable_gaps = _build_notable_gaps(source_result, claims, combined_notes, articles_analyzed=articles_analyzed)
     return AnalyzedSourceResult(
         source_name=source_result.source_name,
         collection_status=source_result.status,
         analyzed_at=utc_now(),
         summary=_build_summary(claims),
         claims=claims,
-        notes=[*source_result.notes, *notes],
+        key_findings=build_key_findings(claims),
+        notable_gaps=notable_gaps,
+        confidence=infer_overall_confidence(
+            collection_status=source_result.status,
+            claims=claims,
+            documents=documents_used,
+            notes=combined_notes,
+        ),
+        documents_used=documents_used,
+        notes=combined_notes,
         metadata={
             "documents_collected": len(source_result.documents),
             "articles_analyzed": articles_analyzed,
@@ -249,3 +266,24 @@ def _build_summary(claims: list[Claim]) -> str:
     lead_category = claims[0].claim_category
     press_signal_count = len([claim for claim in claims if claim.claim_category in PRESS_SIGNAL_CATEGORIES])
     return f"Press/news analysis found {press_signal_count} recent-change claims led by {lead_category} signals."
+
+
+def _build_notable_gaps(
+    source_result: SourceResult,
+    claims: list[Claim],
+    notes: list[str],
+    *,
+    articles_analyzed: int,
+) -> list[str]:
+    gaps: list[str] = []
+    if source_result.status != "success":
+        gaps.append("Press/news collection did not complete successfully.")
+    if not source_result.documents:
+        gaps.append("No press/news documents were collected.")
+    if articles_analyzed == 0:
+        gaps.append("Only index-level press pages were available, so article coverage is thin.")
+    if not claims:
+        gaps.append("No evidence-backed recent-change claims were extracted from press/news.")
+    if any("fallback" in note.lower() for note in notes):
+        gaps.append("Press claims were produced by deterministic fallback analysis.")
+    return gaps

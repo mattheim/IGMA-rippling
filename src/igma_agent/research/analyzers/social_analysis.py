@@ -5,6 +5,11 @@ from collections import Counter
 from pydantic import BaseModel, Field
 
 from igma_agent.models import utc_now
+from igma_agent.research.analyzers.base import (
+    build_key_findings,
+    infer_overall_confidence,
+    summarize_documents_used,
+)
 from igma_agent.research.models import (
     AnalyzedSourceResult,
     Claim,
@@ -154,13 +159,31 @@ def analyze_social_source(
     )
     owned_count = len([document for document in source_result.documents if document.metadata.get("signal_type") == "owned_social"])
     reaction_count = len([document for document in source_result.documents if document.metadata.get("signal_type") == "public_reaction"])
+    combined_notes = [*source_result.notes, *notes]
+    documents_used = summarize_documents_used(source_result)
+    notable_gaps = _build_notable_gaps(
+        source_result,
+        claims,
+        combined_notes,
+        owned_count=owned_count,
+        reaction_count=reaction_count,
+    )
     return AnalyzedSourceResult(
         source_name=source_result.source_name,
         collection_status=source_result.status,
         analyzed_at=utc_now(),
         summary=_build_summary(claims, owned_count=owned_count, reaction_count=reaction_count),
         claims=claims,
-        notes=[*source_result.notes, *notes],
+        key_findings=build_key_findings(claims),
+        notable_gaps=notable_gaps,
+        confidence=infer_overall_confidence(
+            collection_status=source_result.status,
+            claims=claims,
+            documents=documents_used,
+            notes=combined_notes,
+        ),
+        documents_used=documents_used,
+        notes=combined_notes,
         metadata={
             "documents_collected": len(source_result.documents),
             "owned_social_documents": owned_count,
@@ -260,3 +283,27 @@ def _build_summary(claims: list[Claim], *, owned_count: int, reaction_count: int
         f"Social analysis found {len(claims)} claims across {owned_count} owned-social and "
         f"{reaction_count} public-reaction documents."
     )
+
+
+def _build_notable_gaps(
+    source_result: SourceResult,
+    claims: list[Claim],
+    notes: list[str],
+    *,
+    owned_count: int,
+    reaction_count: int,
+) -> list[str]:
+    gaps: list[str] = []
+    if source_result.status != "success":
+        gaps.append("Social collection did not complete successfully.")
+    if not source_result.documents:
+        gaps.append("No social or public-reaction documents were collected.")
+    if owned_count == 0:
+        gaps.append("Competitor-owned social coverage is missing.")
+    if reaction_count == 0:
+        gaps.append("Public reaction coverage is missing.")
+    if not claims:
+        gaps.append("No evidence-backed social or reaction claims were extracted.")
+    if any("fallback" in note.lower() for note in notes):
+        gaps.append("Social claims were produced by deterministic fallback analysis.")
+    return gaps

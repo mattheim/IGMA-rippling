@@ -91,6 +91,10 @@ class WebsiteAnalysisTests(unittest.TestCase):
         self.assertEqual(analysis.source_name, "website")
         self.assertEqual(analysis.collection_status, "success")
         self.assertEqual(analysis.metadata["documents_collected"], 1)
+        self.assertEqual(analysis.confidence, "medium")
+        self.assertTrue(analysis.key_findings)
+        self.assertTrue(analysis.documents_used)
+        self.assertTrue(analysis.notable_gaps)
         self.assertIn("Collected homepage successfully.", analysis.notes)
         self.assertIn("Website analysis found", analysis.summary)
 

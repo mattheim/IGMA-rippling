@@ -215,6 +215,10 @@ class AnalyzedSourceResult:
     analyzed_at: str
     summary: str
     claims: list[Claim] = field(default_factory=list)
+    key_findings: list[str] = field(default_factory=list)
+    notable_gaps: list[str] = field(default_factory=list)
+    confidence: ConfidenceLevel = "low"
+    documents_used: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -225,6 +229,10 @@ class AnalyzedSourceResult:
             "analyzed_at": self.analyzed_at,
             "summary": self.summary,
             "claims": [claim.to_dict() for claim in self.claims],
+            "key_findings": self.key_findings,
+            "notable_gaps": self.notable_gaps,
+            "confidence": self.confidence,
+            "documents_used": self.documents_used,
             "notes": self.notes,
             "metadata": self.metadata,
         }
@@ -315,7 +323,12 @@ class CompetitorBriefState:
                     "analyzed_at": analysis.analyzed_at,
                     "summary": analysis.summary,
                     "claim_count": len(analysis.claims),
+                    "key_findings": list(analysis.key_findings),
+                    "notable_gaps": list(analysis.notable_gaps),
+                    "confidence": analysis.confidence,
+                    "documents_used": list(analysis.documents_used),
                     "notes": list(analysis.notes),
+                    "metadata": dict(analysis.metadata),
                 }
             )
             for note in analysis.notes:

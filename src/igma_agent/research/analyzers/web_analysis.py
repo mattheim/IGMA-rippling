@@ -5,6 +5,11 @@ from collections import Counter
 from pydantic import BaseModel, Field
 
 from igma_agent.models import utc_now
+from igma_agent.research.analyzers.base import (
+    build_key_findings,
+    infer_overall_confidence,
+    summarize_documents_used,
+)
 from igma_agent.research.models import (
     AnalyzedSourceResult,
     Claim,
@@ -201,13 +206,25 @@ def analyze_website_source(
         request=request,
     )
     summary = _build_summary(website_analysis)
+    notes = [*source_result.notes, *website_analysis.notes]
+    documents_used = summarize_documents_used(source_result)
+    notable_gaps = _build_notable_gaps(source_result, website_analysis.claims, notes)
     return AnalyzedSourceResult(
         source_name=source_result.source_name,
         collection_status=source_result.status,
         analyzed_at=website_analysis.analyzed_at,
         summary=summary,
         claims=website_analysis.claims,
-        notes=[*source_result.notes, *website_analysis.notes],
+        key_findings=build_key_findings(website_analysis.claims),
+        notable_gaps=notable_gaps,
+        confidence=infer_overall_confidence(
+            collection_status=source_result.status,
+            claims=website_analysis.claims,
+            documents=documents_used,
+            notes=notes,
+        ),
+        documents_used=documents_used,
+        notes=notes,
         metadata={"documents_collected": len(source_result.documents)},
     )
 
@@ -256,3 +273,22 @@ def _build_summary(result: WebsiteAnalysisResult) -> str:
         top_claim = result.claims[0]
         return f"Website analysis found {len(result.claims)} claims led by {top_claim.claim_category} messaging."
     return "Website analysis returned no claims."
+
+
+def _build_notable_gaps(
+    source_result: SourceResult,
+    claims: list[Claim],
+    notes: list[str],
+) -> list[str]:
+    gaps: list[str] = []
+    if source_result.status != "success":
+        gaps.append("Website collection did not complete successfully.")
+    if not source_result.documents:
+        gaps.append("No website documents were collected.")
+    if not claims:
+        gaps.append("No evidence-backed website claims were extracted.")
+    if len(source_result.documents) < 2:
+        gaps.append("Website coverage is thin and may miss product or pricing context.")
+    if any("fallback" in note.lower() for note in notes):
+        gaps.append("Website claims were produced by deterministic fallback analysis.")
+    return gaps

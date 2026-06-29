@@ -663,6 +663,10 @@ class ConversationalAgent:
         ]
         if brief_state.notes:
             lines.append(f"Known notes: {' | '.join(brief_state.notes[:3])}")
+        source_findings = self._render_source_findings(brief_state)
+        if source_findings:
+            lines.append("Latest source-level findings:")
+            lines.extend(source_findings)
         if claims_preview:
             lines.append("Top evidence-backed claims:")
             lines.extend(claims_preview)
@@ -720,6 +724,22 @@ class ConversationalAgent:
             if source_name and status:
                 latest_statuses[source_name] = status
         return latest_statuses
+
+    def _render_source_findings(self, brief_state: CompetitorBriefState) -> list[str]:
+        findings: list[str] = []
+        for summary in brief_state.source_summaries[-4:]:
+            source_name = summary.get("source_name", "unknown")
+            confidence = summary.get("confidence", "unknown")
+            key_findings = summary.get("key_findings") or []
+            notable_gaps = summary.get("notable_gaps") or []
+            summary_text = summary.get("summary", "")
+            finding_line = f"- {source_name} [{confidence}]: {summary_text}"
+            if key_findings:
+                finding_line += f" Findings: {' | '.join(key_findings[:2])}."
+            if notable_gaps:
+                finding_line += f" Gaps: {' | '.join(notable_gaps[:1])}."
+            findings.append(finding_line)
+        return findings
 
     def _build_collaborative_follow_up(
         self,

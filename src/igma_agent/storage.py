@@ -171,9 +171,16 @@ class SessionStore:
                     f"## {analysis.source_name.title()}",
                     "",
                     f"- Collection status: {analysis.collection_status}",
+                    f"- Confidence: {analysis.confidence}",
                     f"- Summary: {analysis.summary}",
                 ]
             )
+            if analysis.key_findings:
+                lines.append(f"- Key findings: {' | '.join(analysis.key_findings)}")
+            if analysis.notable_gaps:
+                lines.append(f"- Notable gaps: {' | '.join(analysis.notable_gaps)}")
+            if analysis.documents_used:
+                lines.append(f"- Documents used: {' | '.join(analysis.documents_used)}")
             if analysis.notes:
                 lines.append(f"- Notes: {' | '.join(analysis.notes)}")
             lines.append("")

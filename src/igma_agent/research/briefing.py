@@ -22,11 +22,17 @@ def render_markdown_brief(state: CompetitorBriefState) -> str:
         f"- Sources used: {source_names}",
         f"- Last updated: {state.latest_completed_at or state.updated_at}",
         "",
+    ]
+    lines.extend(_render_source_snapshot(state))
+    lines.extend(
+        [
+            "",
         "## Messaging Angles And Themes",
         "",
         f"Top recurring themes: {top_themes}",
         "",
-    ]
+        ]
+    )
     lines.extend(_render_claim_bullets(messaging_claims, empty_message="No messaging claims collected yet."))
 
     lines.extend(
@@ -67,9 +73,10 @@ def render_markdown_brief(state: CompetitorBriefState) -> str:
     )
     lines.extend(evidence_lines)
 
-    if state.notes:
+    limitations = _collect_limitations(state)
+    if limitations:
         lines.extend(["", "## Limitations", ""])
-        lines.extend([f"- {note}" for note in state.notes])
+        lines.extend([f"- {note}" for note in limitations])
 
     return "\n".join(lines).strip() + "\n"
 
@@ -102,6 +109,18 @@ def _render_recent_changes(state: CompetitorBriefState) -> list[str]:
         "- No recent-change signal has been collected beyond current website messaging.",
         "- Press/news did not yield strong recent-change signals yet.",
     ]
+
+
+def _render_source_snapshot(state: CompetitorBriefState) -> list[str]:
+    if not state.source_summaries:
+        return []
+    lines = ["## Source Snapshot", ""]
+    for summary in state.source_summaries[-4:]:
+        source_name = summary.get("source_name", "unknown")
+        status = summary.get("collection_status", "unknown")
+        confidence = summary.get("confidence", "unknown")
+        lines.append(f"- {source_name}: status={status}, confidence={confidence}")
+    return lines
 
 
 def _render_rippling_opportunities(
@@ -149,3 +168,15 @@ def _top_theme_tags(claims: list[Claim], *, limit: int) -> list[str]:
 
 def _format_source_date(value: str | None) -> str:
     return f"{value} - " if value else ""
+
+
+def _collect_limitations(state: CompetitorBriefState) -> list[str]:
+    limitations: list[str] = []
+    for note in state.notes:
+        if note not in limitations:
+            limitations.append(note)
+    for summary in state.source_summaries[-4:]:
+        for gap in summary.get("notable_gaps", []):
+            if gap not in limitations:
+                limitations.append(gap)
+    return limitations

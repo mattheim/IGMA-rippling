@@ -48,6 +48,8 @@ class SocialAnalysisTests(unittest.TestCase):
         self.assertEqual(len(analysis.claims), 1)
         self.assertIn(analysis.claims[0].claim_category, {"messaging", "audience"})
         self.assertEqual(analysis.claims[0].source_date, "2026-06-20T10:00:00Z")
+        self.assertEqual(analysis.confidence, "medium")
+        self.assertTrue(analysis.key_findings)
         self.assertIn("youtube", analysis.claims[0].claim_text.lower())
 
     def test_public_reaction_maps_to_reaction_themes(self) -> None:
