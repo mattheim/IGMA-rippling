@@ -100,7 +100,7 @@ def _render_recent_changes(state: CompetitorBriefState) -> list[str]:
         ]
     return [
         "- No recent-change signal has been collected beyond current website messaging.",
-        "- Press/news and social did not yield strong recent-change signals yet, and ads are still not a live source.",
+        "- Press/news did not yield strong recent-change signals yet.",
     ]
 
 

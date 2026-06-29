@@ -181,7 +181,7 @@ class AgentPlanningTests(unittest.TestCase):
 
             self.assertEqual(decision.action, "ask_user")
             self.assertIn("recent launches and announcements", decision.assistant_message)
-            self.assertIn("YouTube and Reddit", decision.assistant_message)
+            self.assertIn("paid-ad messaging and CTAs", decision.assistant_message)
 
     def test_research_reply_calls_out_blocked_source_and_redirects(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
