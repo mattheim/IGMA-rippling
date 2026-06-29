@@ -9,17 +9,14 @@ Conversational CLI agent for the Rippling International Growth Marketing assignm
 - Multi-source public research layer
 - Working website collector for homepage, product, and pricing-style pages
 - Working first-party press/news collector for newsroom, blog, and update surfaces
+- Working public social collector for YouTube, webinar/event pages, and Reddit reaction sampling
+- Working public ads collector for official transparency surfaces with no login required
+- Cross-source synthesis over collected evidence
 - Exportable JSON and Markdown brief artifacts
-- Unit coverage for website and press collection/analyzer flows
+- Unit coverage across collectors, analyzers, planning, synthesis, and export flows
 
 ## Architecture
-Current end-to-end system architecture:
-
-![System architecture](./system_architecture.png)
-
-Baseline conversational shell overview:
-
-![Baseline conversational shell architecture](./conversation_shell.png)
+- insert diagrams
 
 ## Setup
 1. Create a virtual environment.
@@ -95,8 +92,8 @@ Available in-session commands:
 ### What research is live right now
 - `website`: homepage, pricing, and high-signal product pages
 - `press`: first-party newsroom, blog, release note, and update surfaces
-- `social`: placeholder
-- `ads`: placeholder
+- `social`: YouTube, webinar/event pages, and Reddit reaction sampling
+- `ads`: official public ad transparency surfaces with thin-result detection
 
 ### Artifacts
 Each session writes artifacts to `runs/<session-id>/`, including:
@@ -122,8 +119,8 @@ The research subsystem collects public data and routes each source through a mat
 
 - `website`: implemented with Playwright; collects the homepage and a few high-signal internal pages such as pricing and product pages
 - `press`: implemented as a first-party collector over newsroom, blog, feed, sitemap, and update surfaces
-- `social`: placeholder
-- `ads`: placeholder
+- `social`: implemented over competitor-owned public channels first, then public reaction sources
+- `ads`: implemented as a public-only transparency-surface collector with explicit limited-coverage handling
 
 The simplest current usage is through the CLI, but the research tool can also be used programmatically.
 
@@ -143,5 +140,12 @@ PYTHONPATH=src python3 -m unittest \
   tests.test_website_collector \
   tests.test_website_analysis \
   tests.test_press_collector \
-  tests.test_press_analysis
+  tests.test_press_analysis \
+  tests.test_social_collector \
+  tests.test_social_analysis \
+  tests.test_ads_collector \
+  tests.test_ads_analysis \
+  tests.test_synthesis \
+  tests.test_brief_state \
+  tests.test_agent_planning
 ```

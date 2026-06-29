@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 import tempfile
 
 from igma_agent.models import utc_now
+from igma_agent.research.briefing import build_export_payload
 from igma_agent.research.models import (
     AnalyzedSourceResult,
+    BriefSynthesis,
     Claim,
     CompetitorBriefState,
     ResearchReport,
@@ -140,6 +143,107 @@ class BriefStateTests(unittest.TestCase):
             self.assertIn("contradictory signals", state.synthesis.summary)
             self.assertTrue(state.synthesis.contradictory_signals)
             self.assertTrue(state.synthesis.missing_signals)
+
+    def test_build_export_payload_contains_auditable_sections(self) -> None:
+        state = CompetitorBriefState(
+            competitor="Acme",
+            domain="acme.com",
+            created_at=utc_now(),
+            updated_at=utc_now(),
+            latest_completed_at=utc_now(),
+            research_goals=["Understand Acme positioning"],
+            focus_areas=["positioning", "pricing"],
+            source_summaries=[
+                {
+                    "source_name": "website",
+                    "collection_status": "success",
+                    "coverage_level": "limited",
+                    "confidence": "medium",
+                    "summary": "Website analysis found 2 claims.",
+                    "key_findings": ["Acme frames itself as an all-in-one payroll and HR platform."],
+                    "notable_gaps": ["Website coverage is thin and may miss product or pricing context."],
+                    "documents_used": ["https://acme.com/"],
+                    "notes": ["Collected homepage successfully."],
+                    "claim_count": 1,
+                }
+            ],
+            claims=[
+                Claim(
+                    claim_text="Acme frames itself as an all-in-one payroll and HR platform.",
+                    claim_category="positioning",
+                    source_url="https://acme.com/",
+                    page_type="homepage",
+                    supporting_snippet="All-in-one payroll and HR.",
+                    confidence="high",
+                    theme_tags=["all-in-one", "platform"],
+                )
+            ],
+            notes=["Website coverage is limited: Only the homepage was collected."],
+            synthesis=BriefSynthesis(
+                synthesized_at=utc_now(),
+                summary="Cross-source synthesis found 0 reinforcing signals, 0 contradictory signals, and 3 missing signals across 1 successful source(s).",
+                missing_signals=["Press coverage is missing or incomplete."],
+            ),
+        )
+
+        payload = build_export_payload(state)
+
+        self.assertIn("sections", payload)
+        self.assertIn("source_summaries", payload)
+        self.assertIn("evidence_references", payload)
+        self.assertIn("blocked_or_limited_sources", payload)
+        self.assertIn("synthesis", payload)
+        self.assertTrue(payload["blocked_or_limited_sources"])
+        self.assertTrue(payload["limitations"])
+
+    def test_export_brief_writes_structured_json_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            session_id = "session-test"
+            state = CompetitorBriefState(
+                competitor="Acme",
+                domain="acme.com",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+                latest_completed_at=utc_now(),
+                source_summaries=[
+                    {
+                        "source_name": "website",
+                        "collection_status": "success",
+                        "coverage_level": "limited",
+                        "confidence": "medium",
+                        "summary": "Website analysis found 2 claims.",
+                        "claim_count": 1,
+                    }
+                ],
+                claims=[
+                    Claim(
+                        claim_text="Acme frames itself as an all-in-one payroll and HR platform.",
+                        claim_category="positioning",
+                        source_url="https://acme.com/",
+                        page_type="homepage",
+                        supporting_snippet="All-in-one payroll and HR.",
+                        confidence="high",
+                        theme_tags=["all-in-one"],
+                    )
+                ],
+                synthesis=BriefSynthesis(
+                    synthesized_at=utc_now(),
+                    summary="Cross-source synthesis found 0 reinforcing signals, 0 contradictory signals, and 3 missing signals across 1 successful source(s).",
+                    missing_signals=["Press coverage is missing or incomplete."],
+                ),
+            )
+            store.save_brief_state(session_id, state)
+
+            json_path, markdown_path = store.export_brief(session_id)
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            markdown = markdown_path.read_text(encoding="utf-8")
+
+            self.assertIn("sections", payload)
+            self.assertIn("evidence_references", payload)
+            self.assertIn("blocked_or_limited_sources", payload)
+            self.assertIn("synthesis", payload)
+            self.assertIn("## Positioning Gaps And Opportunities For Rippling", markdown)
 
 
 if __name__ == "__main__":
