@@ -271,6 +271,32 @@ class ResearchToolResult:
 
 
 @dataclass
+class BriefSynthesis:
+    synthesized_at: str
+    summary: str
+    reinforcing_signals: list[str] = field(default_factory=list)
+    contradictory_signals: list[str] = field(default_factory=list)
+    missing_signals: list[str] = field(default_factory=list)
+    next_questions: list[str] = field(default_factory=list)
+    source_coverage: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "BriefSynthesis":
+        return cls(
+            synthesized_at=payload["synthesized_at"],
+            summary=payload["summary"],
+            reinforcing_signals=list(payload.get("reinforcing_signals", [])),
+            contradictory_signals=list(payload.get("contradictory_signals", [])),
+            missing_signals=list(payload.get("missing_signals", [])),
+            next_questions=list(payload.get("next_questions", [])),
+            source_coverage=dict(payload.get("source_coverage", {})),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class CompetitorBriefState:
     competitor: str | None
     domain: str | None
@@ -282,6 +308,7 @@ class CompetitorBriefState:
     source_summaries: list[dict[str, Any]] = field(default_factory=list)
     claims: list[Claim] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    synthesis: BriefSynthesis | None = None
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "CompetitorBriefState":
@@ -296,6 +323,11 @@ class CompetitorBriefState:
             source_summaries=list(payload.get("source_summaries", [])),
             claims=[Claim.from_dict(item) for item in payload.get("claims", [])],
             notes=list(payload.get("notes", [])),
+            synthesis=(
+                BriefSynthesis.from_dict(payload["synthesis"])
+                if payload.get("synthesis")
+                else None
+            ),
         )
 
     def merge_research_result(self, result: ResearchToolResult) -> None:
@@ -353,4 +385,5 @@ class CompetitorBriefState:
             "source_summaries": self.source_summaries,
             "claims": [claim.to_dict() for claim in self.claims],
             "notes": self.notes,
+            "synthesis": self.synthesis.to_dict() if self.synthesis else None,
         }

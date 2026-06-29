@@ -7,6 +7,7 @@ from pathlib import Path
 from igma_agent.models import SessionState, utc_now
 from igma_agent.research.briefing import render_markdown_brief
 from igma_agent.research.models import CompetitorBriefState, ResearchToolResult
+from igma_agent.research.synthesis import synthesize_brief_state
 
 
 class SessionStore:
@@ -83,6 +84,7 @@ class SessionStore:
                 updated_at=result.completed_at,
             )
         state.merge_research_result(result)
+        state.synthesis = synthesize_brief_state(state)
         self.save_brief_state(session_id, state)
         return state
 

@@ -58,6 +58,15 @@ def render_markdown_brief(state: CompetitorBriefState) -> str:
     lines.extend(
         [
             "",
+            "## Cross-Source Synthesis",
+            "",
+        ]
+    )
+    lines.extend(_render_synthesis(state))
+
+    lines.extend(
+        [
+            "",
             "## Opportunities For Rippling",
             "",
         ]
@@ -120,6 +129,26 @@ def _render_source_snapshot(state: CompetitorBriefState) -> list[str]:
         status = summary.get("collection_status", "unknown")
         confidence = summary.get("confidence", "unknown")
         lines.append(f"- {source_name}: status={status}, confidence={confidence}")
+    return lines
+
+
+def _render_synthesis(state: CompetitorBriefState) -> list[str]:
+    if state.synthesis is None:
+        return ["No cross-source synthesis is available yet."]
+
+    lines = [state.synthesis.summary]
+    if state.synthesis.reinforcing_signals:
+        lines.append("")
+        lines.append("Reinforcing signals:")
+        lines.extend(f"- {signal}" for signal in state.synthesis.reinforcing_signals[:4])
+    if state.synthesis.contradictory_signals:
+        lines.append("")
+        lines.append("Contradictory signals:")
+        lines.extend(f"- {signal}" for signal in state.synthesis.contradictory_signals[:4])
+    if state.synthesis.missing_signals:
+        lines.append("")
+        lines.append("Missing signals:")
+        lines.extend(f"- {signal}" for signal in state.synthesis.missing_signals[:4])
     return lines
 
 

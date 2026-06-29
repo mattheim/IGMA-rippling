@@ -335,6 +335,21 @@ class ConversationalAgent:
                 )
             lines.append("")
 
+        if brief_state and brief_state.synthesis:
+            lines.extend(
+                [
+                    "Cross-source synthesis:",
+                    f"- {brief_state.synthesis.summary}",
+                ]
+            )
+            for signal in brief_state.synthesis.reinforcing_signals[:2]:
+                lines.append(f"- Reinforcing: {signal}")
+            for signal in brief_state.synthesis.contradictory_signals[:2]:
+                lines.append(f"- Contradictory: {signal}")
+            for signal in brief_state.synthesis.missing_signals[:2]:
+                lines.append(f"- Missing: {signal}")
+            lines.append("")
+
         source_issues = self._summarize_source_issues(result)
         if source_issues:
             lines.append("Source limitations:")
@@ -663,6 +678,20 @@ class ConversationalAgent:
         ]
         if brief_state.notes:
             lines.append(f"Known notes: {' | '.join(brief_state.notes[:3])}")
+        if brief_state.synthesis:
+            lines.append(f"Cross-source synthesis: {brief_state.synthesis.summary}")
+            if brief_state.synthesis.reinforcing_signals:
+                lines.append(
+                    f"Reinforcing signals: {' | '.join(brief_state.synthesis.reinforcing_signals[:2])}"
+                )
+            if brief_state.synthesis.contradictory_signals:
+                lines.append(
+                    f"Contradictory signals: {' | '.join(brief_state.synthesis.contradictory_signals[:2])}"
+                )
+            if brief_state.synthesis.missing_signals:
+                lines.append(
+                    f"Missing signals: {' | '.join(brief_state.synthesis.missing_signals[:2])}"
+                )
         source_findings = self._render_source_findings(brief_state)
         if source_findings:
             lines.append("Latest source-level findings:")
@@ -714,6 +743,10 @@ class ConversationalAgent:
             gaps.append("Public social themes and public reaction coverage is missing or incomplete.")
         if not brief_state.claims:
             gaps.append("No evidence-backed claims have been collected yet.")
+        if brief_state.synthesis:
+            for signal in brief_state.synthesis.missing_signals:
+                if signal not in gaps:
+                    gaps.append(signal)
         return gaps or ["Coverage exists across the current live sources. Deeper follow-up can focus on pricing, positioning, recent changes, public ads, or public reaction."]
 
     def _latest_source_statuses(self, brief_state: CompetitorBriefState) -> dict[str, str]:
