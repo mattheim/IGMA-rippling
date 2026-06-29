@@ -6,7 +6,7 @@ from pathlib import Path
 
 from igma_agent.agent import AgentDecision, ConversationalAgent
 from igma_agent.models import SessionState, utc_now
-from igma_agent.research.models import Claim, CompetitorBriefState
+from igma_agent.research.models import BriefSynthesis, Claim, CompetitorBriefState
 from igma_agent.storage import SessionStore
 
 
@@ -57,6 +57,12 @@ class AgentPlanningTests(unittest.TestCase):
                             "notes": [],
                         }
                     ],
+                    synthesis=BriefSynthesis(
+                        synthesized_at=utc_now(),
+                        summary="Cross-source synthesis found 1 reinforcing signals, 0 contradictory signals, and 2 missing signals across 1 successful source(s).",
+                        reinforcing_signals=["Pricing signals appear across website, press."],
+                        missing_signals=["Social coverage is missing or incomplete."],
+                    ),
                     claims=[
                         Claim(
                             claim_text="Simple pricing for small businesses.",
@@ -84,6 +90,7 @@ class AgentPlanningTests(unittest.TestCase):
             self.assertIsNotNone(llm_service.last_user_input)
             self.assertIn("Persisted brief state:", llm_service.last_user_input)
             self.assertIn("Source coverage: website=success", llm_service.last_user_input)
+            self.assertIn("Cross-source synthesis:", llm_service.last_user_input)
             self.assertIn("Simple pricing for small businesses.", llm_service.last_user_input)
             self.assertIn("Current research gaps:", llm_service.last_user_input)
 
@@ -288,6 +295,69 @@ class AgentPlanningTests(unittest.TestCase):
 
             self.assertIn("Next step:", reply)
             self.assertIn("continue with the stronger sources", reply)
+
+    def test_research_reply_includes_cross_source_synthesis_when_available(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = SessionStore(Path(tmp_dir))
+            agent = ConversationalAgent(DummyClient(), store, llm_service=None)  # type: ignore[arg-type]
+
+            from igma_agent.research.models import (
+                AnalyzedSourceResult,
+                BriefSynthesis,
+                ResearchReport,
+                ResearchRequest,
+                ResearchTarget,
+                ResearchToolResult,
+            )
+
+            brief_state = CompetitorBriefState(
+                competitor="Acme",
+                domain="acme.com",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+                latest_completed_at=utc_now(),
+                synthesis=BriefSynthesis(
+                    synthesized_at=utc_now(),
+                    summary="Cross-source synthesis found 1 reinforcing signals, 1 contradictory signals, and 2 missing signals across 2 successful source(s).",
+                    reinforcing_signals=["The theme 'smb' is reinforced across ads, website."],
+                    contradictory_signals=["Pricing/value messaging is present, but public reaction includes pricing pushback or confusion."],
+                    missing_signals=["Press coverage is missing or incomplete."],
+                ),
+            )
+
+            result = ResearchToolResult(
+                request=ResearchRequest(
+                    competitor="Acme",
+                    domain="acme.com",
+                    research_goal="Understand Acme messaging",
+                    preferred_sources=["website", "social"],
+                ),
+                report=ResearchReport(
+                    target=ResearchTarget.from_competitor("acme.com"),
+                    created_at=utc_now(),
+                    results=[],
+                ),
+                analyses=[
+                    AnalyzedSourceResult(
+                        source_name="website",
+                        collection_status="success",
+                        analyzed_at=utc_now(),
+                        summary="Website analysis found 2 claims.",
+                    )
+                ],
+                completed_at=utc_now(),
+            )
+
+            reply = agent._format_research_reply(
+                result,
+                json_path="runs/session/research.json",
+                markdown_path="runs/session/research.md",
+                brief_state=brief_state,
+            )
+
+            self.assertIn("Cross-source synthesis:", reply)
+            self.assertIn("Reinforcing:", reply)
+            self.assertIn("Contradictory:", reply)
 
 
 if __name__ == "__main__":
