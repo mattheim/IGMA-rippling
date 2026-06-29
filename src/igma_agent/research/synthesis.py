@@ -16,7 +16,7 @@ def synthesize_brief_state(state: CompetitorBriefState) -> BriefSynthesis:
     missing = _missing_signals(state, coverage)
     next_questions = _next_questions(coverage, contradictory, missing)
 
-    coverage_count = sum(1 for status in coverage.values() if status == "success")
+    coverage_count = sum(1 for status in coverage.values() if status in {"success", "limited"})
     summary = (
         f"Cross-source synthesis found {len(reinforcing)} reinforcing signals, "
         f"{len(contradictory)} contradictory signals, and {len(missing)} missing signals "
@@ -39,8 +39,12 @@ def _latest_source_statuses(state: CompetitorBriefState) -> dict[str, str]:
     for summary in state.source_summaries:
         source_name = summary.get("source_name")
         status = summary.get("collection_status")
+        coverage_level = summary.get("coverage_level")
         if source_name and status:
-            latest_statuses[source_name] = status
+            if status == "success" and coverage_level == "limited":
+                latest_statuses[source_name] = "limited"
+            else:
+                latest_statuses[source_name] = status
     return latest_statuses
 
 

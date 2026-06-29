@@ -152,6 +152,9 @@ class AdsLibraryCollector(SourceCollector):
             provider_notes.append(
                 "No public paid-ad documents were collected from official transparency surfaces without login."
             )
+        coverage_level, coverage_reason = self._assess_coverage(deduped_documents)
+        if status == "success" and coverage_level == "limited":
+            provider_notes.append(f"Ads coverage is limited: {coverage_reason}")
 
         return SourceResult(
             source_name=self.source_name,
@@ -163,6 +166,8 @@ class AdsLibraryCollector(SourceCollector):
                 "target_domain": target.domain,
                 "query_candidates": queries,
                 "login_required": False,
+                "coverage_level": coverage_level,
+                "coverage_reason": coverage_reason,
             },
         )
 
@@ -225,8 +230,10 @@ class AdsLibraryCollector(SourceCollector):
         request: ResearchRequest | None,
     ) -> list[CollectedDocument]:
         cards = self._extract_structured_cards(fetched.text, provider=provider.name)
+        collection_method = "structured_public_html"
         if not cards:
             cards = self._extract_text_cards(html_document.text, provider=provider.name)
+            collection_method = "heuristic_text_shell"
 
         documents: list[CollectedDocument] = []
         for index, card in enumerate(cards[:MAX_PROVIDER_DOCUMENTS], start=1):
@@ -256,7 +263,7 @@ class AdsLibraryCollector(SourceCollector):
                         "last_seen": card.get("last_seen"),
                         "disclaimer": card.get("disclaimer"),
                         "snapshot_url": fetched.final_url,
-                        "collection_method": "public_html",
+                        "collection_method": collection_method,
                         "login_required": False,
                         "query_used": query,
                         "theme_tags": tags,
@@ -412,6 +419,26 @@ class AdsLibraryCollector(SourceCollector):
             seen.add(key)
             deduped.append(document)
         return deduped
+
+    def _assess_coverage(self, documents: list[CollectedDocument]) -> tuple[str, str]:
+        if not documents:
+            return "none", "No public ad-library documents were collected."
+
+        creative_documents = [
+            document
+            for document in documents
+            if document.page_type == "ad-creative"
+            and document.metadata.get("collection_method") != "heuristic_text_shell"
+        ]
+        if creative_documents:
+            return "strong", "At least one ad-like creative artifact was parsed from a public transparency surface."
+        if any(
+            document.page_type == "ad-search-results"
+            or document.metadata.get("collection_method") == "heuristic_text_shell"
+            for document in documents
+        ):
+            return "limited", "Only public search shell pages or heuristic text shells were captured without clearly parseable ad creatives."
+        return "limited", "Collected ad documents are weak for messaging analysis."
 
     def _extract_attr_text(self, html: str, attr_name: str) -> str:
         pattern = re.compile(

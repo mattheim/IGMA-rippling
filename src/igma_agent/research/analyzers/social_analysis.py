@@ -188,6 +188,8 @@ def analyze_social_source(
             "documents_collected": len(source_result.documents),
             "owned_social_documents": owned_count,
             "public_reaction_documents": reaction_count,
+            "coverage_level": source_result.metadata.get("coverage_level"),
+            "coverage_reason": source_result.metadata.get("coverage_reason"),
         },
     )
 

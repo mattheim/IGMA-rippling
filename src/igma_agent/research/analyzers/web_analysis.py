@@ -225,7 +225,11 @@ def analyze_website_source(
         ),
         documents_used=documents_used,
         notes=notes,
-        metadata={"documents_collected": len(source_result.documents)},
+        metadata={
+            "documents_collected": len(source_result.documents),
+            "coverage_level": source_result.metadata.get("coverage_level"),
+            "coverage_reason": source_result.metadata.get("coverage_reason"),
+        },
     )
 
 

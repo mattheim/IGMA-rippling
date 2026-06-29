@@ -97,6 +97,8 @@ def infer_overall_confidence(
     high_claims = sum(1 for claim in claims if claim.confidence == "high")
     medium_claims = sum(1 for claim in claims if claim.confidence == "medium")
 
+    if "limited coverage" in note_text or "thin coverage" in note_text:
+        return "medium" if high_claims >= 2 else "low"
     if "fallback" in note_text or "low confidence" in note_text:
         return "medium" if high_claims >= 2 else "low"
     if high_claims >= 2 or (high_claims >= 1 and len(documents) >= 2):

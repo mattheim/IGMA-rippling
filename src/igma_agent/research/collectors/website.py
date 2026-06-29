@@ -107,6 +107,9 @@ class WebsiteCollector(SourceCollector):
             )
 
         status = "success" if documents else "empty"
+        coverage_level, coverage_reason = self._assess_coverage(documents, request=request)
+        if status == "success" and coverage_level == "limited":
+            notes.append(f"Website coverage is limited: {coverage_reason}")
         return SourceResult(
             source_name=self.source_name,
             status=status,
@@ -116,6 +119,8 @@ class WebsiteCollector(SourceCollector):
             metadata={
                 "target_domain": target.domain,
                 "pages_collected": len(documents),
+                "coverage_level": coverage_level,
+                "coverage_reason": coverage_reason,
             },
         )
 
@@ -241,3 +246,29 @@ class WebsiteCollector(SourceCollector):
     def _is_access_error(self, message: str) -> bool:
         lowered = message.lower()
         return any(token in lowered for token in ("403", "401", "access denied", "forbidden"))
+
+    def _assess_coverage(
+        self,
+        documents: list[CollectedDocument],
+        *,
+        request: ResearchRequest | None,
+    ) -> tuple[str, str]:
+        if not documents:
+            return "none", "No website documents were collected."
+
+        page_types = {document.page_type for document in documents}
+        has_homepage = "homepage" in page_types
+        has_core_page = bool(page_types.intersection({"pricing", "product", "customer-story"}))
+        has_secondary_page = len(documents) >= 2 and any(document.page_type != "homepage" for document in documents)
+
+        if has_homepage and has_core_page:
+            return "strong", "Homepage coverage is supported by product, pricing, or customer pages."
+        if has_homepage and has_secondary_page and request and any(
+            area in request.focus_areas for area in ("positioning", "messaging", "target audience")
+        ):
+            return "strong", "Homepage coverage includes a second marketing page aligned with the request."
+        if has_homepage and not has_secondary_page:
+            return "limited", "Only the homepage was collected."
+        if not has_homepage and has_core_page:
+            return "limited", "Core marketing pages were collected without homepage context."
+        return "limited", "Collected pages are generic and may miss stronger product or pricing evidence."

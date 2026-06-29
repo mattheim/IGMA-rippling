@@ -167,6 +167,8 @@ def analyze_ads_source(
         metadata={
             "documents_collected": len(source_result.documents),
             "platform_counts": dict(platform_counts),
+            "coverage_level": source_result.metadata.get("coverage_level"),
+            "coverage_reason": source_result.metadata.get("coverage_reason"),
         },
     )
 
