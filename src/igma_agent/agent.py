@@ -320,19 +320,33 @@ class ConversationalAgent:
         lines = [
             f"Research completed for {result.request.competitor}.",
             f"Goal: {result.request.research_goal}",
-            f"Artifacts: {markdown_path} and {json_path}",
+            "",
+            "Artifacts:",
+            f"- Markdown: {markdown_path}",
+            f"- JSON: {json_path}",
             "",
         ]
 
         for analysis in result.analyses:
-            lines.append(f"{analysis.source_name.title()}: {analysis.summary}")
+            coverage_level = analysis.metadata.get("coverage_level", "unknown")
+            lines.append(
+                f"{analysis.source_name.title()} [{analysis.collection_status}, coverage={coverage_level}, confidence={analysis.confidence}]"
+            )
+            lines.append(f"- Summary: {analysis.summary}")
+            if analysis.key_findings:
+                lines.append("- Key findings:")
+                for finding in analysis.key_findings[:3]:
+                    lines.append(f"  - {finding}")
             if analysis.notes:
-                lines.append(f"Notes: {' | '.join(analysis.notes)}")
+                lines.append("- Notes:")
+                for note in analysis.notes[:4]:
+                    lines.append(f"  - {note}")
             for claim in analysis.claims[:5]:
                 claim_prefix = f"{claim.source_date} - " if claim.source_date else ""
                 lines.append(
-                    f"- [{claim.claim_category} | {claim.confidence}] {claim_prefix}{claim.claim_text} ({claim.source_url})"
+                    f"- [{claim.claim_category} | {claim.confidence}] {claim_prefix}{claim.claim_text}"
                 )
+                lines.append(f"  Source: {claim.source_url}")
             lines.append("")
 
         if brief_state and brief_state.synthesis:
@@ -837,13 +851,13 @@ class ConversationalAgent:
     ) -> str:
         blocked_or_thin = self._summarize_source_issues(result)
         if blocked_or_thin:
-            source_names = ", ".join(
-                analysis.source_name
-                for analysis in result.analyses
-                if analysis.collection_status in {"blocked", "unavailable", "error", "empty"} or not analysis.claims
-            )
+            source_names = self._limited_or_blocked_source_names(result)
+            if source_names:
+                source_clause = f" with {source_names}"
+            else:
+                source_clause = ""
             return (
-                f"I hit some limits with {source_names}. Should I continue with the stronger sources I already have, "
+                f"I hit some limits{source_clause}. Should I continue with the stronger sources I already have, "
                 "or do you want to redirect the research angle?"
             )
         return self._build_collaborative_follow_up(
@@ -866,3 +880,16 @@ class ConversationalAgent:
     def _emit_status(self, status_callback: StatusCallback | None, message: str) -> None:
         if status_callback is not None:
             status_callback(message)
+
+    def _limited_or_blocked_source_names(self, result: ResearchToolResult) -> str:
+        source_names: list[str] = []
+        for analysis in result.analyses:
+            is_limited = analysis.metadata.get("coverage_level") == "limited"
+            is_problem_source = (
+                analysis.collection_status in {"blocked", "unavailable", "error", "empty"}
+                or is_limited
+                or not analysis.claims
+            )
+            if is_problem_source and analysis.source_name not in source_names:
+                source_names.append(analysis.source_name)
+        return ", ".join(source_names)

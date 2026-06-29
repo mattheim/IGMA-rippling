@@ -145,7 +145,9 @@ class PressAnalysisTests(unittest.TestCase):
         brief = render_markdown_brief(state)
 
         self.assertIn("## Cross-Source Synthesis", brief)
-        self.assertIn("## Positioning Gaps And Opportunities For Rippling", brief)
+        self.assertIn("## Relevance To Rippling", brief)
+        self.assertIn("Strategic takeaways:", brief)
+        self.assertIn("Campaign angles to exploit:", brief)
         self.assertIn("## Evidence Register", brief)
 
     def test_recent_prompt_prefers_press_in_fallback_decision(self) -> None:

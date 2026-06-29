@@ -67,11 +67,11 @@ def render_markdown_brief(state: CompetitorBriefState) -> str:
     lines.extend(
         [
             "",
-            "## Positioning Gaps And Opportunities For Rippling",
+            "## Relevance To Rippling",
             "",
         ]
     )
-    lines.extend(_render_text_bullets(sections["rippling_opportunities"], empty_message="The current evidence is still too narrow for a strong Rippling-specific angle."))
+    lines.extend(_render_rippling_relevance(sections["relevance_to_rippling"]))
     lines.extend(
         [
             "",
@@ -95,6 +95,13 @@ def build_export_payload(state: CompetitorBriefState) -> dict[str, Any]:
     top_theme_tags = _top_theme_tags(state.claims, limit=8)
     limitations = _collect_limitations(state)
     sources_used = sorted({summary.get("source_name", "unknown") for summary in state.source_summaries})
+    rippling_relevance = _build_rippling_relevance(
+        positioning_claims=positioning_claims,
+        pricing_claims=pricing_claims,
+        messaging_claims=messaging_claims,
+        recent_claims=recent_claims,
+        synthesis=state.synthesis.to_dict() if state.synthesis else None,
+    )
 
     return {
         "competitor": state.competitor,
@@ -122,7 +129,8 @@ def build_export_payload(state: CompetitorBriefState) -> dict[str, Any]:
             "messaging_angles_and_themes": [_claim_export(claim) for claim in messaging_claims[:6]],
             "product_positioning": [_claim_export(claim) for claim in positioning_claims[:6]],
             "recent_changes": [_claim_export(claim) for claim in recent_claims[:5]],
-            "rippling_opportunities": _render_rippling_opportunities(positioning_claims, pricing_claims, messaging_claims),
+            "rippling_opportunities": rippling_relevance["campaign_angles_to_exploit"],
+            "relevance_to_rippling": rippling_relevance,
         },
         "synthesis": state.synthesis.to_dict() if state.synthesis else None,
         "evidence_references": [_claim_export(claim) for claim in state.claims],
@@ -249,35 +257,110 @@ def _render_synthesis(synthesis: dict[str, Any] | None) -> list[str]:
     return lines
 
 
-def _render_rippling_opportunities(
+def _build_rippling_relevance(
     positioning_claims: list[Claim],
     pricing_claims: list[Claim],
     messaging_claims: list[Claim],
-) -> list[str]:
-    opportunities: list[str] = []
+    recent_claims: list[Claim],
+    synthesis: dict[str, Any] | None,
+) -> dict[str, list[str] | str]:
+    strategic_takeaways: list[str] = []
+    positioning_gaps: list[str] = []
+    campaign_angles_to_exploit: list[str] = []
+    watchouts: list[str] = []
     tags = _top_theme_tags(positioning_claims + messaging_claims + pricing_claims, limit=10)
 
     if any(tag in tags for tag in ("smb", "startups", "solopreneurs")):
-        opportunities.append(
-            "Their messaging appears concentrated on SMB or startup simplicity. Rippling can test broader scale and cross-functional depth messaging against that narrower frame."
+        strategic_takeaways.append(
+            "The competitor appears to lean heavily on SMB or startup simplicity, which suggests a narrower public story than Rippling’s broader system narrative."
+        )
+        positioning_gaps.append(
+            "They may be under-emphasizing operational depth beyond payroll and HR basics, creating room for Rippling to own the scale, control, and cross-functional story."
+        )
+        campaign_angles_to_exploit.append(
+            "Test campaigns that contrast lightweight SMB simplicity with Rippling’s broader HR, IT, and Finance system leverage."
         )
     if any(tag in tags for tag in ("pricing", "transparency", "value")):
-        opportunities.append(
-            "They lean on transparent pricing language. Rippling can counter on total platform leverage, not just sticker-price simplicity."
+        strategic_takeaways.append(
+            "The competitor uses transparent-pricing or value language as part of its public pitch, which means pricing is part of the marketing story, not just a checkout detail."
+        )
+        positioning_gaps.append(
+            "A pricing-led narrative can leave room for Rippling to reframe the comparison around total platform leverage, workflow consolidation, and strategic ROI."
+        )
+        campaign_angles_to_exploit.append(
+            "Avoid fighting on sticker price alone; position Rippling around broader operational value and platform consolidation."
         )
     if any(tag in tags for tag in ("simplicity", "payroll", "benefits")):
-        opportunities.append(
-            "They emphasize ease and operational convenience. Rippling can contrast with a more complete system-of-record story across HR, IT, and Finance."
+        strategic_takeaways.append(
+            "The public narrative appears to emphasize ease, payroll, and benefits convenience, which is a useful signal about what they believe wins top-of-funnel attention."
+        )
+        campaign_angles_to_exploit.append(
+            "Use campaign language that acknowledges ease but pushes the conversation toward a more complete operating system across HR, IT, and Finance."
         )
     if any(tag in tags for tag in ("enterprise", "global", "compliance")):
-        opportunities.append(
-            "If they are stretching toward enterprise or global credibility, Rippling can exploit proof depth across HR, IT, and Finance rather than single-surface messaging."
+        watchouts.append(
+            "Do not assume the competitor is purely SMB-focused if enterprise, global, or compliance themes recur across sources."
         )
-    if not opportunities:
-        opportunities.append(
-            "Current evidence is still too narrow for a strong Rippling-specific angle; collect more source diversity before making a sharper competitive recommendation."
+        campaign_angles_to_exploit.append(
+            "If they are stretching toward enterprise or global credibility, Rippling should answer with stronger proof depth instead of generic all-in-one messaging."
         )
-    return opportunities
+
+    if recent_claims:
+        strategic_takeaways.append(
+            "Recent public changes are visible enough to suggest the competitor is still evolving its narrative, which creates opportunities to react quickly with counter-positioning."
+        )
+    elif synthesis and any("Recent-change" in signal or "recent-change" in signal.lower() for signal in synthesis.get("missing_signals", [])):
+        positioning_gaps.append(
+            "Their recent-change story is not clearly visible in public materials, which can make their narrative feel less current than Rippling’s."
+        )
+        campaign_angles_to_exploit.append(
+            "Rippling can out-message them with fresher launch framing, clearer roadmap-adjacent value communication, and more visible momentum."
+        )
+
+    if synthesis:
+        contradictory_signals = synthesis.get("contradictory_signals", [])
+        reinforcing_signals = synthesis.get("reinforcing_signals", [])
+        missing_signals = synthesis.get("missing_signals", [])
+        if contradictory_signals:
+            strategic_takeaways.append(
+                "Cross-source contradictions suggest the competitor’s public story may not be landing consistently across channels."
+            )
+            campaign_angles_to_exploit.append(
+                "Use comparison messaging that exploits the gap between what the competitor says about itself and how the market appears to react."
+            )
+        if any("Ads coverage is missing" in signal for signal in missing_signals):
+            positioning_gaps.append(
+                "Paid-message visibility appears weak or incomplete, which may indicate a less differentiated public acquisition narrative."
+            )
+        if any("Proof Point" in signal or "Differentiation" in signal for signal in reinforcing_signals):
+            watchouts.append(
+                "The competitor does appear to reinforce some differentiation or proof signals across channels, so weak generic attacks may not be persuasive."
+            )
+
+    if not strategic_takeaways:
+        strategic_takeaways.append(
+            "Current evidence is still narrow, so any Rippling-specific recommendation should be treated as provisional rather than definitive."
+        )
+    if not positioning_gaps:
+        positioning_gaps.append(
+            "No sharp positioning gap is obvious yet; additional source depth would likely improve the Rippling angle."
+        )
+    if not campaign_angles_to_exploit:
+        campaign_angles_to_exploit.append(
+            "Gather more evidence before committing to a hard comparative campaign angle."
+        )
+    if not watchouts:
+        watchouts.append(
+            "Treat the current recommendation set as directional if source coverage is still limited."
+        )
+
+    return {
+        "summary": "How the competitive evidence should influence Rippling’s marketing response.",
+        "strategic_takeaways": _dedupe_strings(strategic_takeaways),
+        "positioning_gaps": _dedupe_strings(positioning_gaps),
+        "campaign_angles_to_exploit": _dedupe_strings(campaign_angles_to_exploit),
+        "watchouts": _dedupe_strings(watchouts),
+    }
 
 
 def _render_evidence(claims: list[dict[str, Any]]) -> list[str]:
@@ -297,6 +380,23 @@ def _render_evidence(claims: list[dict[str, Any]]) -> list[str]:
 def _top_theme_tags(claims: list[Claim], *, limit: int) -> list[str]:
     counts = Counter(tag for claim in claims for tag in claim.theme_tags)
     return [tag for tag, _ in counts.most_common(limit)]
+
+
+def _render_rippling_relevance(section: dict[str, Any]) -> list[str]:
+    lines = [section.get("summary", "")]
+    for title, key in (
+        ("Strategic takeaways", "strategic_takeaways"),
+        ("Positioning gaps", "positioning_gaps"),
+        ("Campaign angles to exploit", "campaign_angles_to_exploit"),
+        ("Watchouts", "watchouts"),
+    ):
+        values = section.get(key, [])
+        if not values:
+            continue
+        lines.append("")
+        lines.append(f"{title}:")
+        lines.extend(f"- {value}" for value in values[:4])
+    return [line for line in lines if line != ""]
 
 
 def _collect_limitations(state: CompetitorBriefState) -> list[str]:
@@ -319,3 +419,13 @@ def _collect_limitations(state: CompetitorBriefState) -> list[str]:
             if limitation not in limitations:
                 limitations.append(limitation)
     return limitations
+
+
+def _dedupe_strings(values: list[str]) -> list[str]:
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            deduped.append(value)
+    return deduped

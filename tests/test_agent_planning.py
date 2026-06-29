@@ -281,6 +281,7 @@ class AgentPlanningTests(unittest.TestCase):
                         collection_status="success",
                         analyzed_at=utc_now(),
                         summary="Website analysis found 2 claims.",
+                        metadata={"coverage_level": "limited"},
                     )
                 ],
                 completed_at=utc_now(),
@@ -294,6 +295,7 @@ class AgentPlanningTests(unittest.TestCase):
             )
 
             self.assertIn("Next step:", reply)
+            self.assertIn("with website", reply)
             self.assertIn("continue with the stronger sources", reply)
 
     def test_research_reply_includes_cross_source_synthesis_when_available(self) -> None:
