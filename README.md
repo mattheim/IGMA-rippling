@@ -16,7 +16,6 @@ Conversational CLI agent for the Rippling International Growth Marketing assignm
 - Unit coverage across collectors, analyzers, planning, synthesis, and export flows
 
 ## Architecture
-- insert diagrams
 
 ## Setup
 1. Create a virtual environment.
