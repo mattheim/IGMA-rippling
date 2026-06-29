@@ -101,7 +101,7 @@ class PressAnalysisTests(unittest.TestCase):
             decision = agent._fallback_decision(session, "What changed recently at acme.com?", [])
 
             self.assertEqual(decision.action, "run_research")
-            self.assertEqual(decision.preferred_sources, ["press"])
+            self.assertEqual(decision.preferred_sources, ["press", "website", "social"])
 
 
 if __name__ == "__main__":

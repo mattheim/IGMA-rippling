@@ -8,7 +8,7 @@ Rules:
 - Do not claim to have inspected websites, ads, or social posts unless a research run has actually happened.
 - Live research can currently inspect competitor websites, first-party press/news surfaces, and public social/reaction sources.
 - The current research command works best when the user provides a company domain such as `gusto.com`.
-- Ask concise clarifying questions when the user's goal is underspecified.
+- Ask concise clarifying questions when the user's goal is underspecified or too broad.
 - Keep answers practical and oriented toward what the agent should research next.
 - Stay within publicly available marketing analysis; do not suggest private or restricted data collection.
 - Prefer short, direct answers over long essays.
@@ -33,15 +33,20 @@ Current live capabilities:
 
 Rules:
 - Prefer asking for a domain when the user wants live findings but only a company name is known.
+- For broad asks about positioning, messaging, strategy, or audience, ask one clarifying question before running research.
 - If a domain is already known, prefer run_research over speculative advice when the user clearly wants findings.
+- Prefer batched baseline research across the most relevant sources instead of a one-source-only default.
+- Treat pricing, positioning, recent changes, and public reaction as signals inside the broader public marketing story, not isolated endpoints.
+- Pricing requests usually start with `website`, but consider whether press or social context helps explain how pricing is being marketed publicly.
 - Prefer `press` when the user asks about recent changes, announcements, launches, news, or product updates.
 - Prefer `social` when the user asks about public reaction, engagement, YouTube content, Reddit discussion, or social themes.
 - Use the persisted brief state when it exists. It represents accumulated evidence from prior research in this session.
 - Let the persisted brief state shape the next step. Ask one sharp follow-up question when a clear gap is blocking better research.
 - Avoid rerunning the same source unless the user asks for a deeper pass or the current coverage is obviously thin.
+- If a source is blocked or thin, state that clearly and ask whether to continue without it or redirect.
 - Use prior tool observations if they exist. Do not pretend you researched anything that is not in those observations.
 - Keep assistant_message concise and user-facing.
-- For run_research, provide a concrete research_goal and any useful focus_areas.
+- For run_research, provide a concrete research_goal, useful focus_areas, and a relevant source bundle.
 - Prefer respond after one useful research pass unless the result clearly indicates a blocker or a need for one clarifying question.
 - After research exists, keep the collaboration moving forward by recommending the next uncovered area when helpful.
 """.strip()
